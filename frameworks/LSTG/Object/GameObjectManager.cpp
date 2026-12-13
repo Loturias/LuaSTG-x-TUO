@@ -26,7 +26,7 @@
 #endif
 
 using namespace std;
-using namespace cocos2d;
+using namespace cc;
 using namespace lstg;
 using namespace xmath;
 using namespace intersect;
@@ -155,6 +155,7 @@ GameObject* GameObjectManager::freeObject(GameObject* p) noexcept
 
 void GameObjectManager::DoFrame() noexcept
 {
+	const int base = lua_gettop(L);
 	inDoFrame = true;
 	GetObjectTable(L);  // ot
 	uint32_t last_classID = 0;
@@ -176,10 +177,10 @@ void GameObjectManager::DoFrame() noexcept
 			CCASSERT(cid != 0, "internal error");
 			if (cid != last_classID)
 			{
-				lua_settop(L, 1);  // ot
+				lua_settop(L, base + 1);  // ... ot
 				p->cls->pushLuaFrameFunc(L);  // ot f(frame)
 				lua_pushvalue(L, -1);  // ot f(frame) f(frame)
-				lua_rawgeti(L, 1, p->luaID + 1);  // ot f(frame) f(frame) obj
+				lua_rawgeti(L, base + 1, p->luaID + 1);  // ... ot f(frame) f(frame) obj
 				// lua_call is the most slow function here
 				lua_call(L, 1, 0);  // ot f(frame)
 				last_classID = cid;
@@ -187,7 +188,7 @@ void GameObjectManager::DoFrame() noexcept
 			else
 			{
 				lua_pushvalue(L, -1);  // ot f(frame) f(frame)
-				lua_rawgeti(L, 1, p->luaID + 1);  // ot f(frame) f(frame) obj
+				lua_rawgeti(L, base + 1, p->luaID + 1);  // ... ot f(frame) f(frame) obj
 				lua_call(L, 1, 0);  // ot f(frame)
 			}
 		}		
@@ -212,12 +213,13 @@ void GameObjectManager::DoFrame() noexcept
 	}
 	//XProfiler::getInstance()->toc("updateTransform");
 
-	lua_pop(L, 1);
+	lua_settop(L, base);
 	inDoFrame = false;
 }
 
 void GameObjectManager::DoRender()
 {
+	const int base = lua_gettop(L);
 	inDoRender = true;
 	//XProfiler::getInstance()->tic("updateTransformMat");
 	if (LTHP.empty())
@@ -275,7 +277,7 @@ void GameObjectManager::DoRender()
 				const auto cid = p->cls->id;
 				if (cid != last_classID)
 				{
-					lua_settop(L, 1);  // ot
+					lua_settop(L, base + 1);  // ... ot
 					p->cls->pushLuaRenderFunc(L);  // ot f(render)
 					if (lua_isnil(L, -1))
 					{
@@ -284,7 +286,7 @@ void GameObjectManager::DoRender()
 					else
 					{
 						lua_pushvalue(L, -1);  // ot f(render) f(render)
-						lua_rawgeti(L, 1, p->luaID + 1);  // ot f(render) f(render) obj
+						lua_rawgeti(L, base + 1, p->luaID + 1);  // ... ot f(render) f(render) obj
 						lua_call(L, 1, 0);  // ot f(render)
 					}
 					last_classID = cid;
@@ -299,14 +301,14 @@ void GameObjectManager::DoRender()
 					else
 					{
 						lua_pushvalue(L, -1);  // ot f(render) f(render)
-						lua_rawgeti(L, 1, p->luaID + 1);  // ot f(render) f(render) obj
+						lua_rawgeti(L, base + 1, p->luaID + 1);  // ... ot f(render) f(render) obj
 						lua_call(L, 1, 0);  // ot f(render)
 					}
 				}
 			}
 		}
 	}
-	lua_pop(L, 1);
+	lua_settop(L, base);
 	currentObj = nullptr;
 	inDoRender = false;
 }
@@ -938,14 +940,14 @@ bool GameObjectManager::SetImgState(size_t id, RenderMode* m, const Color4B& c) 
 		{
 		case ResourceType::Sprite:
 		{
-			auto s = static_cast<ResSprite*>(p->res);
+			auto s = static_cast<ResSprite*>(p->res.get());
 			s->setRenderMode(m);
 			s->setColor(c);
 		}
 		break;
 		case ResourceType::Animation:
 		{
-			auto ani = static_cast<ResAnimation*>(p->res);
+			auto ani = static_cast<ResAnimation*>(p->res.get());
 			ani->setRenderMode(m);
 			ani->setColor(c);
 		}
@@ -1024,10 +1026,10 @@ bool GameObjectManager::DoDefaultRender(GameObject* p)
 		switch (p->res->getType())
 		{
 		case ResourceType::Sprite:
-			p->cm->renderSprite((ResSprite*)p->res);
+			p->cm->renderSprite(static_cast<ResSprite*>(p->res.get()));
 			break;
 		case ResourceType::Animation:
-			p->cm->renderAnimation((ResAnimation*)p->res);
+			p->cm->renderAnimation(static_cast<ResAnimation*>(p->res.get()));
 			break;
 		case ResourceType::Particle:
 			p->cm->renderParticle();
@@ -1036,7 +1038,7 @@ bool GameObjectManager::DoDefaultRender(GameObject* p)
 			p->cm->renderLabel();
 			break;
 		case ResourceType::Texture:
-			p->cm->renderTexture((ResTexture*)p->res);
+			p->cm->renderTexture(static_cast<ResTexture*>(p->res.get()));
 			break;
 		default:
 			break;
@@ -1182,19 +1184,19 @@ int GameObjectManager::GetAttr(lua_State* L) noexcept
 	const char* key = luaL_checklstring(L, 2, &strlen);
 
 	// shortcut for x, y
-	if (key[0] == 'x' && key[1] == '\0')
+	if (strlen == 1 && key[0] == 'x')
 	{
 		lua_pushnumber(L, pool.x[id]);
 		return 1;
 	}
-	if (key[0] == 'y' && key[1] == '\0')
+	if (strlen == 1 && key[0] == 'y')
 	{
 		lua_pushnumber(L, pool.y[id]);
 		return 1;
 	}
 	// others
 	const auto cm = p->cm;
-	switch (GameObjectPropertyHash(key))
+	switch (GameObjectPropertyHash(L, 2, nullptr))
 	{
 	case GameObjectProperty::ROT:
 		lua_pushnumber(L, pool.rot[id] * LRAD2DEGREE_D);
@@ -1300,7 +1302,7 @@ int GameObjectManager::GetAttr(lua_State* L) noexcept
 		if (isExtProperty(p))
 		{
 			if (p->res)
-				p->cm->pushLua(L, p->res);
+				p->cm->pushLua(L, p->res.get());
 			else
 				lua_pushnil(L);
 		}
@@ -1437,19 +1439,19 @@ int GameObjectManager::SetAttr(lua_State* L)
 	const char* key = luaL_checklstring(L, 2, &strlen);
 
 	// shortcut for x, y
-	if (key[0] == 'x' && key[1] == '\0')
+	if (strlen == 1 && key[0] == 'x')
 	{
 		p->cm->setX(luaL_checknumber(L, 3));
 		return 0;
 	}
-	if (key[0] == 'y' && key[1] == '\0')
+	if (strlen == 1 && key[0] == 'y')
 	{
 		p->cm->setY(luaL_checknumber(L, 3));
 		return 0;
 	}
 	// others
 	const auto cm = p->cm;
-	switch (GameObjectPropertyHash(key))
+	switch (GameObjectPropertyHash(L, 2, nullptr))
 	{
 	case GameObjectProperty::DX:
 		return luaL_error(L, "property 'dx' is readonly");

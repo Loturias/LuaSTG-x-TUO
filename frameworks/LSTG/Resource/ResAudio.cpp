@@ -3,9 +3,11 @@
 #include "AppFrame.h"
 #include "ResourceMgr.h"
 #include "Util/Utility.h"
+#include "XAudioIO.h"
 #include "../Math/XFFT.h"
-#include "../Audio/AudioDecoder.h"
-#include "../Audio/AudioEngine.h"
+#include "audio/AudioStreamAdapter.h"
+#include "cocos/audio/AudioDecoder.h"
+#include "cocos/audio/AudioEngine.h"
 #include <algorithm>
 
 using namespace std;
@@ -101,8 +103,8 @@ size_t ResAudio::getMemorySize()
 {
 	size_t total = sizeof(ResAudio) + resName.size() + resPath.size() + path.size();
 	total += fftWorkset.size() + fftOutComplex.size() * sizeof(float);
-	if (source->getReferenceCount() == 1)
-		total += sizeof(audio::Source) + sizeof(audio::Decoder) + audio::Decoder::DEFAULT_BUFFER_SIZE;
+	if (source && source->getReferenceCount() == 1)
+		total += sizeof(cc::AudioSource) + sizeof(cc::AudioDecoder) + cc::AudioDecoder::DEFAULT_BUFFER_SIZE;
 	return total;
 }
 
@@ -206,23 +208,25 @@ bool ResAudio::doFFT()
 	return true;
 }
 
-bool ResAudio::init(StreamMemory* stream_)
+bool ResAudio::init(FileBytes bytes)
 {
-	if (!stream_)
+	auto input = ResourceMgr::openFileSnapshot(bytes);
+	if (!input)
 		return false;
-	stream = stream_;
-	if (!audio::Engine::isValid())
+	stream = std::move(input.value);
+	if (!cc::AudioEngine::isValid())
 		return true;
-	auto s = XAudioStream::create(stream);
+	auto s = cc::AudioStreamAdapter::create(stream);
 	if (!s)
 		return false;
-	auto d = audio::Decoder::createFromStream(s, decoderBufferSize, audio::Decoder::getDecoderTypeFromPath(path));
+	auto d = cc::AudioDecoder::createFromReopenableStream(s.value.get(), decoderBufferSize,
+		cc::AudioDecoder::getDecoderTypeFromPath(path), makeAudioFileReopener(std::move(bytes)));
 	if (!d)
 	{
 		XINFO("failed to create Decoder");
 		return false;
 	}
-	source = audio::Source::createFromDecoder(d);
+	source = cc::AudioSource::createFromDecoder(d);
 	if (!source)
 	{
 		XINFO("failed to create Source");
@@ -245,19 +249,6 @@ ResAudio::~ResAudio()
 		source->stop();
 }
 
-bool ResSound::initWithBuffer(Buffer* data)
-{
-	if (!data)
-		return false;
-	const auto memory = StreamMemory::create(data);
-	if(!memory)
-	{
-		XINFO("failed to create StreamMemory");
-		return false;
-	}
-	return init(memory);
-}
-
 ResSound::ResSound(const std::string& name, const std::string& path)
 	:ResAudio(name, ResourceType::SoundEffect, path)
 {
@@ -267,30 +258,22 @@ ResSound::~ResSound()
 {
 }
 
-ResSound* ResSound::create(const std::string& name, const std::string& path)
+cc::IntrusivePtr<ResSound> ResSound::create(const std::string& name, const std::string& path)
 {
-	const auto data = LRES.getBufferFromFile(path);
-	if (!data)
+	auto bytes = LRES.getFileData(path);
+	if (!bytes)
 		return nullptr;
-	auto ret = new (nothrow) ResSound(name, path);
-	if (ret && ret->initWithBuffer(data))
+	cc::IntrusivePtr ret{new (nothrow) ResSound(name, path)};
+	if (ret && ret->init(std::move(bytes)))
 	{
-		// autoreleased in Resource ctor
-		//ret->autorelease();
-		return ret;
+		return Resource::finishConstruction(std::move(ret));
 	}
-	CC_SAFE_DELETE(ret);
 	return nullptr;
 }
 
-bool ResMusic::initWithBuffer(Buffer* data, double loopA, double loopB)
+bool ResMusic::initWithSnapshot(FileBytes bytes, double loopA, double loopB)
 {
-	if (!data)
-		return false;
-	const auto memory = StreamMemory::create(data);
-	if (!memory)
-		return false;
-	if (!init(memory))
+	if (!init(std::move(bytes)))
 		return false;
 	if (source)
 	{
@@ -309,18 +292,15 @@ ResMusic::~ResMusic()
 {
 }
 
-ResMusic* ResMusic::create(const std::string& name, const std::string& path, double loopStart, double loopEnd)
+cc::IntrusivePtr<ResMusic> ResMusic::create(const std::string& name, const std::string& path, double loopStart, double loopEnd)
 {
-	const auto data = LRES.getBufferFromFile(path);
-	if (!data)
+	auto bytes = LRES.getFileData(path);
+	if (!bytes)
 		return nullptr;
-	auto ret = new (nothrow) ResMusic(name, path);
-	if (ret && ret->initWithBuffer(data, loopStart, loopEnd))
+	cc::IntrusivePtr ret{new (nothrow) ResMusic(name, path)};
+	if (ret && ret->initWithSnapshot(std::move(bytes), loopStart, loopEnd))
 	{
-		// autoreleased in Resource ctor
-		//ret->autorelease();
-		return ret;
+		return Resource::finishConstruction(std::move(ret));
 	}
-	CC_SAFE_DELETE(ret);
 	return nullptr;
 }

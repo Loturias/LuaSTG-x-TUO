@@ -1,42 +1,38 @@
 ﻿#include "XBuffer.h"
 #include <cstring>
+#include <utility>
 
 using namespace lstg;
 
-Buffer::Buffer()
-{
-}
+Buffer::Buffer() = default;
 
 Buffer::~Buffer()
 {
 }
 
-Buffer* Buffer::create(size_t size)
+cc::IntrusivePtr<Buffer> Buffer::create(size_t size)
 {
-	auto ret = new (std::nothrow) Buffer();
+	cc::IntrusivePtr ret{new (std::nothrow) Buffer()};
 	if (ret&&ret->init(size))
 	{
-		ret->autorelease();
 		return ret;
 	}
-	CC_SAFE_DELETE(ret);
 	return nullptr;
 }
 
-Buffer* Buffer::createFromString(const std::string& s)
+cc::IntrusivePtr<Buffer> Buffer::createFromString(const std::string& s)
 {
-	auto ret = new (std::nothrow) Buffer();
+	cc::IntrusivePtr ret{new (std::nothrow) Buffer()};
 	if (ret&&ret->init(0))
 	{
-		ret->autorelease();
+
 		ret->buffer.assign(s.begin(), s.end());
 		return ret;
 	}
-	CC_SAFE_DELETE(ret);
 	return nullptr;
 }
 
-Buffer* Buffer::clone() const
+cc::IntrusivePtr<Buffer> Buffer::clone() const
 {
 	auto ret = create();
 	if (!ret)
@@ -319,28 +315,23 @@ bool Buffer::init(size_t size)
 	return true;
 }
 
-void BufferStreamBuf::init(Buffer* buffer)
-{
-	buf = buffer;
-	pupdate(0);
-	gupdate(0);
-}
-
 BufferStreamBuf::BufferStreamBuf()
+	: BufferStreamBuf(Buffer::create())
 {
-	init(Buffer::create());
 }
 
 BufferStreamBuf::BufferStreamBuf(size_t reserve)
+	: BufferStreamBuf()
 {
-	init(Buffer::create());
 	if (buf)
 		buf->reserve(reserve);
 }
 
-BufferStreamBuf::BufferStreamBuf(Buffer* buffer)
+BufferStreamBuf::BufferStreamBuf(cc::IntrusivePtr<Buffer> buffer)
+	: buf(std::move(buffer))
 {
-	init(buffer);
+	pupdate(0);
+	gupdate(0);
 }
 
 BufferStreamBuf::~BufferStreamBuf() noexcept

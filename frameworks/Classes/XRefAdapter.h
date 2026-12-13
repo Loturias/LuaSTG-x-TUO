@@ -1,38 +1,43 @@
 ﻿#pragma once
-#include "cocos2d.h"
+#include "cocos.h"
 
 namespace lstg
 {
-	class RefAdapter : public cocos2d::Ref
+	class RefAdapter : public cc::Ref
 	{
+	public:
+	    RefAdapter() = default;
+	private:
+
 		void* _ptr = nullptr;
 		std::string _className;
 		std::string _typeName;
 		std::function<void(void*)> _dtor;
 		// it's not recommand to use this class for a Ref object
-		bool _isRef = false;
+		cc::Ref* _ref = nullptr;
 
 		static const char* getLuaTypeName(const char* typeName);
-		static RefAdapter* _create(void* obj, const std::string& className,
+		static cc::IntrusivePtr<RefAdapter> _create(void* obj, const std::string& className,
 			const std::function<void(void*)>& dtor);
 	public:
 
 		template<typename T>
-		static RefAdapter* create(T* obj, const std::string& className,
+		static cc::IntrusivePtr<RefAdapter> create(T* obj, const std::string& className,
 			const std::function<void(void*)>& dtor)
 		{
-			RefAdapter* ret = _create(obj, className, dtor);
+			auto ret = _create(obj, className, dtor);
 			if (!ret)
 				return nullptr;
 			const auto name = getLuaTypeName(typeid(T).name());
 			if (name)
 				ret->_typeName = name;
-			ret->_isRef = std::is_base_of<cocos2d::Ref, T>::value;
+			if constexpr (std::is_convertible_v<T*,const cc::RefCounted*>)
+				ret->_ref = static_cast<cc::Ref*>(obj);
 			return ret;
 		}
 
 		template<typename T>
-		static RefAdapter* create(T* obj, const std::string& className)
+		static cc::IntrusivePtr<RefAdapter> create(T* obj, const std::string& className)
 		{
 			auto ret = create(obj, className, nullptr);
 			if(!ret)

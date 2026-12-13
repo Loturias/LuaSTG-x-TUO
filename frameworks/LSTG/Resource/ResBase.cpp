@@ -4,7 +4,7 @@
 #include "Util/Utility.h"
 
 using namespace std;
-using namespace cocos2d;
+using namespace cc;
 using namespace lstg;
 
 std::unordered_set<Resource*> Resource::instances;
@@ -43,7 +43,7 @@ size_t Resource::getMemorySize()
 
 void Resource::pushLua(lua_State* L)
 {
-	toluafix_pushusertype_ccobject(L, (int)_ID, &_luaID, (void*)this, toluatype(resType));
+	toluafix_pushusertype_ccobject(L, (int)getScriptObjectID(), &getScriptIdentity().luaID, (void*)this, toluatype(resType));
 }
 
 Resource* Resource::fromLua(lua_State* L, int idx, ResourceType type)
@@ -57,8 +57,6 @@ Resource* Resource::fromLua(lua_State* L, int idx, ResourceType type)
 Resource::Resource(ResourceType t, const std::string& name, const string& path)
 : resType(t), resName(name), resPath(path)
 {
-	instances.insert(this);
-	autorelease();
 }
 
 Resource::~Resource()

@@ -1,8 +1,10 @@
 ﻿#pragma once
 #include "Global.h"
-#include "unzip/unzip.h"
 #include "Resource/GameResources.h"
 #include "../Classes/XBuffer.h"
+#include "ResourceFileCache.h"
+#include "io/core/Stream.h"
+#include "platform/FileReadAdapter.h"
 
 #define LRES (*lstg::ResourceMgr::getInstance())
 
@@ -13,42 +15,32 @@ namespace lstg
 	 * After reading a file from ResourcePack, it will cache the data in memory.
 	 * You have to manually invoke `removeFileCache` or `clearFileCache` if you want to save memory.
 	 */
-	class ResourcePack : public cocos2d::Ref
+	class ResourcePack : public cc::Ref
 	{
-		struct ZipFile
-		{
-			unz_file_info info;
-			std::string path;
-			int64_t pos;
-		};
-		std::string path;
-		std::string password;
-		std::mutex mut;
-		float priority = 0.f;
-
-		unzFile zipFile = nullptr;
-		uint64_t sizeCompr = 0;
-		uint64_t sizeUcompr = 0;
-
-		std::unordered_map<std::string, ZipFile> files;
-		cocos2d::Map<std::string, Buffer*> loadedFiles;
+		// Workers retain only State, never this Ref or a Buffer/autorelease object.
+		struct State;
+		std::shared_ptr<State> state;
+		cc::AdapterId adapterId = 0;
+		std::unordered_map<std::string, std::pair<FileBytes, cc::IntrusivePtr<Buffer>>> bufferViews;
+		friend class ResourceMgr;
 
 		bool init(const std::string& path_, const std::string& passwd);
-		void loadAllFileInfo();
-		Buffer* loadFile(const std::string& fpath);
 
 	public:
-		static ResourcePack* create(const std::string& fullPath, const std::string& password);
+		static cc::IntrusivePtr<ResourcePack> create(const std::string& fullPath, const std::string& password);
 
 		std::string getPath() const;
 		size_t getFileCount() const;
 		bool isFileOrDirectoryExist(const std::string& fpath) const;
 		//
 		uint32_t getCRC32(const std::string& fpath);
-		uint32_t getCompressedSize(const std::string& fpath);
-		uint32_t getUncompressedSize(const std::string& fpath);
+		uint64_t getCompressedSize(const std::string& fpath);
+		uint64_t getUncompressedSize(const std::string& fpath);
 		//
+		// Legacy Ref/Buffer and pack registry APIs are main-thread only.
 		Buffer* loadAndCache(const std::string& fpath);
+		// Native snapshot API; safe across cache eviction and pack unloading.
+		FileBytes getFileData(const std::string& fpath);
 		std::string getStringFromFile(const std::string& fpath);
 		//
 		bool cacheFile(const std::string& fpath);
@@ -67,8 +59,8 @@ namespace lstg
 		std::vector<std::string> listFiles();
 		std::vector<std::string> listCachedFiles();
 
-		float getPriority() const { return priority; }
-		void setPriority(float v) { priority = v; }
+		float getPriority() const;
+		void setPriority(float v);
 
 	private:
 		ResourcePack();
@@ -76,15 +68,18 @@ namespace lstg
 	};
 
 	/**
-	 * ResourceMgr is a singleton class that manages ResourcePacks and cache local files.
-	 * Like ResourcePack, you have to manully release caches of local files.
-	 * It is connected to FileUtils (by XFileUtils class) so that cocos engine can load files from here.
+	 * ResourceMgr mounts ResourcePacks in FileUtils and caches file snapshots.
 	 */
 	class ResourceMgr
 	{
-		cocos2d::Map<std::string, ResourcePack*> packs;
-		std::mutex mut;
-		cocos2d::Map<std::string, Buffer*> localFiles;
+		cc::Map<std::string, ResourcePack*> packs;
+		std::unordered_map<std::string, std::string> packAliases;
+		uint64_t nextPackPriority = 0;
+		ResourceFileCache localFiles;
+		// Buffer views are legacy main-thread API objects, separate from worker data.
+		std::unordered_map<std::string, std::pair<FileBytes, cc::IntrusivePtr<Buffer>>> localBuffers;
+		cc::io::Result<FileBytes> readFileHit(const cc::FileHit& hit);
+		std::string resolvePackAlias(const std::string& path) const;
 
 		ResourceMgr();
 		~ResourceMgr();
@@ -92,6 +87,7 @@ namespace lstg
 
 		static ResourceMgr* getInstance();
 
+		// Buffer views and cache/registry mutation are main-thread API operations.
 		Buffer* loadLocalFileAndCache(const std::string& fpath);
 		std::string getStringFromLocalFile(const std::string& fpath);
 
@@ -114,6 +110,7 @@ namespace lstg
 		ResourcePack* getResourcePack(const std::string& packPath);
 		/** Gives a vector of all ResourcePacks in priority order (higher in front). */
 		std::vector<ResourcePack*> getResourcePacks();
+		ResourcePack* getResourcePackForHit(const cc::FileHit& hit);
 
 		//
 
@@ -122,6 +119,15 @@ namespace lstg
 
 		//
 		Buffer* getBufferFromFile(const std::string& filePath);
+		// C++ readers must hold this snapshot through consumption of its bytes.
+		FileBytes getFileData(const std::string& filePath);
+		bool cacheFileHit(const cc::FileHit& hit);
+		void cacheFileHitAsync(const cc::FileHit& hit, const std::function<void()>& callback);
+		bool removeFileHitCache(const cc::FileHit& hit);
+		// Each call opens an independent read-only cursor over a shared snapshot.
+		// The stream keeps its bytes alive across cache eviction and pack unloading.
+		cc::io::Result<cc::io::StreamPtr> openReadStream(const std::string& filePath);
+		static cc::io::Result<cc::io::StreamPtr> openFileSnapshot(const FileBytes& bytes);
 
 		std::string getStringFromFile(const std::string& filePath);
 

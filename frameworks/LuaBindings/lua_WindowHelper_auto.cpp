@@ -38,12 +38,6 @@ int lua_lstg_WindowHelper_getClipboardString(lua_State* lua_S)
 	LUA_TRY_INVOKE_R(0, &lstg::WindowHelper::getClipboardString);
 	LUA_INVOKE_FOOTER("0");
 }
-int lua_lstg_WindowHelper_getDisplayResolution(lua_State* lua_S)
-{
-	LUA_INVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:getDisplayResolution");
-	LUA_TRY_INVOKE_R(0, &lstg::WindowHelper::getDisplayResolution);
-	LUA_INVOKE_FOOTER("0");
-}
 int lua_lstg_WindowHelper_getDpiScale(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:getDpiScale");
@@ -84,12 +78,6 @@ int lua_lstg_WindowHelper_isFullscreen(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:isFullscreen");
 	LUA_TRY_INVOKE_R(0, &lstg::WindowHelper::isFullscreen);
-	LUA_INVOKE_FOOTER("0");
-}
-int lua_lstg_WindowHelper_isImeEnabled(lua_State* lua_S)
-{
-	LUA_INVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:isImeEnabled");
-	LUA_TRY_INVOKE_R(0, &lstg::WindowHelper::isImeEnabled);
 	LUA_INVOKE_FOOTER("0");
 }
 int lua_lstg_WindowHelper_isVisible(lua_State* lua_S)
@@ -149,15 +137,9 @@ int lua_lstg_WindowHelper_setDefaultCursor(lua_State* lua_S)
 int lua_lstg_WindowHelper_setFullscreen(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:setFullscreen");
-	LUA_TRY_INVOKE(1, static_cast<void(lstg::WindowHelper::*)(bool)>(&lstg::WindowHelper::setFullscreen));
+	LUA_TRY_INVOKE(1, &lstg::WindowHelper::setFullscreen);
 	LUA_TRY_INVOKE(0, [](lstg::WindowHelper* obj){{return obj->setFullscreen();}});
 	LUA_INVOKE_FOOTER("0,1");
-}
-int lua_lstg_WindowHelper_setImeEnabled(lua_State* lua_S)
-{
-	LUA_INVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:setImeEnabled");
-	LUA_TRY_INVOKE(1, &lstg::WindowHelper::setImeEnabled);
-	LUA_INVOKE_FOOTER("1");
 }
 int lua_lstg_WindowHelper_setPosition(lua_State* lua_S)
 {
@@ -195,6 +177,12 @@ int lua_lstg_WindowHelper_setVsync(lua_State* lua_S)
 	LUA_TRY_INVOKE(1, &lstg::WindowHelper::setVsync);
 	LUA_INVOKE_FOOTER("1");
 }
+int lua_lstg_WindowHelper_supportsOperation(lua_State* lua_S)
+{
+	LUA_INVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:supportsOperation");
+	LUA_TRY_INVOKE_R(1, &lstg::WindowHelper::supportsOperation);
+	LUA_INVOKE_FOOTER("1");
+}
 int lua_lstg_WindowHelper_getInstance(lua_State* lua_S)
 {
 	LUA_SINVOKE_HEADER("lstg.WindowHelper", "lstg.WindowHelper:getInstance");
@@ -208,7 +196,6 @@ int luaReg_WindowHelper_lstgWindowHelper(lua_State* lua_S)
 		nullptr, nullptr);
 	LUA_METHOD("enumDisplayResolution", lua_lstg_WindowHelper_enumDisplayResolution);
 	LUA_METHOD("getClipboardString", lua_lstg_WindowHelper_getClipboardString);
-	LUA_METHOD("getDisplayResolution", lua_lstg_WindowHelper_getDisplayResolution);
 	LUA_METHOD("getDpiScale", lua_lstg_WindowHelper_getDpiScale);
 	LUA_METHOD("getPosition", lua_lstg_WindowHelper_getPosition);
 	LUA_METHOD("getSize", lua_lstg_WindowHelper_getSize);
@@ -216,7 +203,6 @@ int luaReg_WindowHelper_lstgWindowHelper(lua_State* lua_S)
 	LUA_METHOD("hint", lua_lstg_WindowHelper_hint);
 	LUA_METHOD("isCursorVisible", lua_lstg_WindowHelper_isCursorVisible);
 	LUA_METHOD("isFullscreen", lua_lstg_WindowHelper_isFullscreen);
-	LUA_METHOD("isImeEnabled", lua_lstg_WindowHelper_isImeEnabled);
 	LUA_METHOD("isVisible", lua_lstg_WindowHelper_isVisible);
 	LUA_METHOD("isVsync", lua_lstg_WindowHelper_isVsync);
 	LUA_METHOD("moveToCenter", lua_lstg_WindowHelper_moveToCenter);
@@ -227,13 +213,13 @@ int luaReg_WindowHelper_lstgWindowHelper(lua_State* lua_S)
 	LUA_METHOD("setCustomCursor", lua_lstg_WindowHelper_setCustomCursor);
 	LUA_METHOD("setDefaultCursor", lua_lstg_WindowHelper_setDefaultCursor);
 	LUA_METHOD("setFullscreen", lua_lstg_WindowHelper_setFullscreen);
-	LUA_METHOD("setImeEnabled", lua_lstg_WindowHelper_setImeEnabled);
 	LUA_METHOD("setPosition", lua_lstg_WindowHelper_setPosition);
 	LUA_METHOD("setSize", lua_lstg_WindowHelper_setSize);
 	LUA_METHOD("setStandardCursor", lua_lstg_WindowHelper_setStandardCursor);
 	LUA_METHOD("setTitle", lua_lstg_WindowHelper_setTitle);
 	LUA_METHOD("setVisible", lua_lstg_WindowHelper_setVisible);
 	LUA_METHOD("setVsync", lua_lstg_WindowHelper_setVsync);
+	LUA_METHOD("supportsOperation", lua_lstg_WindowHelper_supportsOperation);
 	LUA_METHOD("getInstance", lua_lstg_WindowHelper_getInstance);
 	luaReg_WindowHelper_lstgWindowHelperCursorType(lua_S);
 	luaReg_WindowHelper_lstgWindowHelperOperation(lua_S);
@@ -307,29 +293,17 @@ int lua_lstg_MonitorHelper_setGammaRamp(lua_State* lua_S)
 	LUA_TRY_INVOKE(1, &lstg::MonitorHelper::setGammaRamp);
 	LUA_INVOKE_FOOTER("1");
 }
-int lua_lstg_MonitorHelper_getCurrentMonitor(lua_State* lua_S)
+int lua_lstg_MonitorHelper_getByDisplayId(lua_State* lua_S)
 {
-	LUA_SINVOKE_HEADER("lstg.MonitorHelper", "lstg.MonitorHelper:getCurrentMonitor");
-	LUA_TRY_INVOKE_R(0, &lstg::MonitorHelper::getCurrentMonitor);
-	LUA_SINVOKE_FOOTER("0");
-}
-int lua_lstg_MonitorHelper_getMonitors(lua_State* lua_S)
-{
-	LUA_SINVOKE_HEADER("lstg.MonitorHelper", "lstg.MonitorHelper:getMonitors");
-	LUA_TRY_INVOKE_R(0, &lstg::MonitorHelper::getMonitors);
-	LUA_SINVOKE_FOOTER("0");
-}
-int lua_lstg_MonitorHelper_getPrimaryMonitor(lua_State* lua_S)
-{
-	LUA_SINVOKE_HEADER("lstg.MonitorHelper", "lstg.MonitorHelper:getPrimaryMonitor");
-	LUA_TRY_INVOKE_R(0, &lstg::MonitorHelper::getPrimaryMonitor);
-	LUA_SINVOKE_FOOTER("0");
+	LUA_SINVOKE_HEADER("lstg.MonitorHelper", "lstg.MonitorHelper:getByDisplayId");
+	LUA_TRY_INVOKE_R(1, &lstg::MonitorHelper::getByDisplayId);
+	LUA_SINVOKE_FOOTER("1");
 }
 int luaReg_WindowHelper_lstgMonitorHelper(lua_State* lua_S)
 {
 	LUA_ENTRY("lstg");
 	LUA_CLS_DEF_BASE(lstg::MonitorHelper, "MonitorHelper", "lstg.MonitorHelper",
-		cocos2d::Ref, "cc.Ref",
+		cc::Ref, "cc.Ref",
 		nullptr, nullptr);
 	LUA_METHOD("getContentScale", lua_lstg_MonitorHelper_getContentScale);
 	LUA_METHOD("getCurrentVideoMode", lua_lstg_MonitorHelper_getCurrentVideoMode);
@@ -342,9 +316,7 @@ int luaReg_WindowHelper_lstgMonitorHelper(lua_State* lua_S)
 	LUA_METHOD("isValid", lua_lstg_MonitorHelper_isValid);
 	LUA_METHOD("setGamma", lua_lstg_MonitorHelper_setGamma);
 	LUA_METHOD("setGammaRamp", lua_lstg_MonitorHelper_setGammaRamp);
-	LUA_METHOD("getCurrentMonitor", lua_lstg_MonitorHelper_getCurrentMonitor);
-	LUA_METHOD("getMonitors", lua_lstg_MonitorHelper_getMonitors);
-	LUA_METHOD("getPrimaryMonitor", lua_lstg_MonitorHelper_getPrimaryMonitor);
+	LUA_METHOD("getByDisplayId", lua_lstg_MonitorHelper_getByDisplayId);
 	LUA_CLS_END();
 	LUA_ENTRY_END(1);
 	return 0;

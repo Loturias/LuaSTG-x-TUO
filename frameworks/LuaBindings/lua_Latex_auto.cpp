@@ -40,8 +40,8 @@ int lua_lstg_Latex_getWidth(lua_State* lua_S)
 int lua_lstg_Latex_create(lua_State* lua_S)
 {
 	LUA_SINVOKE_HEADER("lstg.Latex", "lstg.Latex:create");
-	LUA_TRY_INVOKE_R(5, static_cast<lstg::Latex*(*)(const std::string&, int, float, float, const cocos2d::Color4B&)>(&lstg::Latex::create));
-	LUA_TRY_INVOKE_R(4, [](const std::string& arg0,int arg1,float arg2,float arg3){{return lstg::Latex::create(arg0,std::move(arg1),std::move(arg2),std::move(arg3));}});
+	LUA_TRY_INVOKE_R(5, &lstg::Latex::create);
+	LUA_TRY_INVOKE_R(4, ([](const std::string& arg0,int arg1,float arg2,float arg3){{return lstg::Latex::create(arg0,std::move(arg1),std::move(arg2),std::move(arg3));}}));
 	LUA_SINVOKE_FOOTER("4,5");
 }
 int lua_lstg_Latex_setDebug(lua_State* lua_S)
@@ -54,7 +54,7 @@ int luaReg_Latex_lstgLatex(lua_State* lua_S)
 {
 	LUA_ENTRY("lstg");
 	LUA_CLS_DEF_BASE(lstg::Latex, "Latex", "lstg.Latex",
-		cocos2d::Node, "cc.Node",
+		cc::Node, "cc.Node",
 		nullptr, nullptr);
 	LUA_METHOD("getBaseline", lua_lstg_Latex_getBaseline);
 	LUA_METHOD("getDepth", lua_lstg_Latex_getDepth);

@@ -8,7 +8,7 @@
 #include <cstring>
 
 using namespace std;
-using namespace cocos2d;
+using namespace cc;
 using namespace lstg;
 
 std::vector<unsigned short> ResParticle::ParticlePool::quadIndices;
@@ -105,7 +105,7 @@ void ResParticle::ParticlePool::setActive(bool b)
 		status = Status::Sleep;
 }
 
-void ResParticle::ParticlePool::setCenter(const cocos2d::Vec2& pos)
+void ResParticle::ParticlePool::setCenter(const cc::Vec2& pos)
 {
 	if (status == Status::Alive)
 		prevCenter = center;
@@ -298,11 +298,10 @@ ResParticle::ParticleInstance* ResParticle::ParticlePool::getParticleInstance(in
 	return nullptr;
 }
 
-ResParticle::ParticlePool::ParticlePool(ResParticle* res)
-	: host(res), particleInfo()
+ResParticle::ParticlePool::ParticlePool(cc::IntrusivePtr<ResParticle> res)
+	: host(std::move(res)), particleInfo()
 {
 	CC_ASSERT(host);
-	CC_SAFE_RETAIN(host);
 	particleInfo = host->getParticleInfo();
 	const auto quad = host->getBindSprite()->getQuad();
 	// for texCoords
@@ -327,22 +326,21 @@ ResParticle::ParticlePool::ParticlePool(ResParticle* res)
 ResParticle::ParticlePool::~ParticlePool()
 {
 	host->poolInstances.erase(this);
-	CC_SAFE_RELEASE_NULL(host);
 }
 
 ResParticle::ParticlePool* ResParticle::newPool()
 {
-	auto pool = new (std::nothrow) ParticlePool(this);
+	cc::IntrusivePtr pool{new (std::nothrow) ParticlePool(cc::IntrusivePtr(this, cc::retain_ref))};
 	if (pool)
 	{		
 		pool->setRenderMode(renderMode);
 		//pool->setSeed(uint32_t(time(nullptr)));
-		poolInstances.insert(pool);
+		poolInstances.insert(pool.get());
 	}
-	return pool;
+	return pool.detach();
 }
 
-ParticleSystemQuad* ResParticle::newCocosParticle()
+cc::IntrusivePtr<cc::ParticleSystemQuad> ResParticle::newCocosParticle()
 {
 	auto ret = ParticleSystemQuad::create();
 	if (!ret)
@@ -457,10 +455,10 @@ size_t ResParticle::getMemorySize()
 	return total;
 }
 
-ResParticle::ResParticle(const std::string& name, const ParticleInfo& pinfo, Sprite* sprite,
+ResParticle::ResParticle(const std::string& name, const ParticleInfo& pinfo, cc::IntrusivePtr<Sprite> sprite,
 	RenderMode* rm, double a, double b, XColliderType colliType)
 : ResourceColliable(ResourceType::Particle, name, colliType, a, b),
-  particleInfo(pinfo), bindSprite(sprite), renderMode(rm)
+  particleInfo(pinfo), bindSprite(std::move(sprite)), renderMode(rm)
 {
 	CC_ASSERT(bindSprite && renderMode);
 }
@@ -469,15 +467,15 @@ ResParticle::~ResParticle()
 {
 }
 
-ResParticle* ResParticle::create(const std::string& name, const std::string& path, ResSprite* sprite,
+cc::IntrusivePtr<ResParticle> ResParticle::create(const std::string& name, const std::string& path, ResSprite* sprite,
 	double a, double b, XColliderType colliType)
 {
 	if (!sprite)
 		return nullptr;
-	const auto clone = Sprite::createWithSpriteFrame(sprite->getSprite()->getSpriteFrame());
+	auto clone = Sprite::createWithSpriteFrame(sprite->getSprite()->getSpriteFrame().get());
 	if (!clone)
 		return nullptr;
-	const auto data = LRES.getBufferFromFile(path);
+	const auto data = LRES.getFileData(path);
 	if (!data)
 		return nullptr;
 	if (data->size() != sizeof(ParticleInfo))
@@ -505,11 +503,11 @@ ResParticle* ResParticle::create(const std::string& name, const std::string& pat
 		}
 		if (!blend)
 			return nullptr;
-		auto ret = new (nothrow) ResParticle(name, tInfo, clone,
-			blend, a, b, colliType);
+		cc::IntrusivePtr ret{new (nothrow) ResParticle(name, tInfo, std::move(clone),
+			blend, a, b, colliType)};
 		if (ret)
 			ret->resPath = path;
-		return ret;
+		return Resource::finishConstruction(std::move(ret));
 	}
 	catch (const bad_alloc&)
 	{

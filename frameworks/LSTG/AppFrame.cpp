@@ -2,29 +2,31 @@
 #include "Global.h"
 #include "../Classes/XProfiler.h"
 #include "../Classes/XLuaModuleRegistry.h"
-#include "../Classes/XFileUtils.h"
-#include "../Classes/XInfoware.h"
-#include "../Audio/AudioEngine.h"
-#ifndef LSTGX_NO_VIDEO
-	#include "../Video/VideoCommon.h"
+#include "platform/SystemInfo.h"
+#include "base/threading/Parallelism.h"
+#include "../Classes/XAudioIO.h"
+#include "cocos/audio/AudioEngine.h"
+#include "input/gamepad/private/PlatformGamepadBackend.h"
+#ifdef CC_ENABLE_VIDEO_TEXTURE
+	#include "video/VideoCommon.h"
 #endif
 #ifndef LSTGX_NO_LIVE2D
 	#include "../Live2D/L2DFramework.h"
 #endif
 #include "LuaWrapper/LuaWrapper.h"
+#include "../LuaBindings/lua_TextInput_manual.hpp"
 #include "Renderer.h"
 #include "InputManager.h"
 #include "WindowHelper.h"
 #include "Util/Utility.h"
 #include "Util/UtilLua.h"
 #include "LogSystem.h"
-#include "scripting/lua-bindings/manual/CCLuaEngine.h"
+#include "scripting/lua-bindings/manual/LuaEngine.h"
 #include "scripting/lua-bindings/manual/lua_module_register.h"
 #include <memory>
 #include <iostream>
 
 #if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
-#include "../runtime-src/proj.win32/WindowHelperWin32.h"
 #include "timeapi.h"
 #ifdef LSTGX_HP_GPU
 extern "C"
@@ -54,7 +56,7 @@ extern "C"
 
 using namespace std;
 using namespace lstg;
-using namespace cocos2d;
+using namespace cc;
 
 AppFrame* AppFrame::sharedInstance = nullptr;
 std::vector<std::string> AppFrame::cmdLineArgs;
@@ -87,11 +89,11 @@ const char* AppFrame::getBuildDate()
 	return __DATE__;
 }
 
-void AppFrame::initGLContextAttrs()
+void AppFrame::initRenderViewAttributes()
 {
 	// set OpenGL context attributes: red,green,blue,alpha,depth,stencil,msaa
-	GLContextAttrs glContextAttrs = { 8, 8, 8, 8, 24, 8, 0 };
-	GLView::setGLContextAttrs(glContextAttrs);
+	RenderViewAttributes renderViewAttributes = { 8, 8, 8, 8, 24, 8, 0 };
+	RenderView::setRenderViewAttributes(renderViewAttributes);
 }
 // if you want to use the package manager to install more packages, 
 // don't modify or remove this function
@@ -101,16 +103,29 @@ static int register_all_packages()
 }
 bool AppFrame::applicationDidFinishLaunching()
 {
-#if CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
-	XFileUtils::start();
-#endif
+	// Install before any launch script can call the audio file factories.
+	installAudioFileOpener();
 
 #if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
-	FileUtils::getInstance()->setWritablePath("./");
+	if (!FileUtils::getInstance()->setWritablePath("./"))
+	{
+		ccMessageBox("Could not resolve the working directory for writable files.", "LuaSTG-x");
+		return false;
+	}
 #elif CC_TARGET_PLATFORM == CC_PLATFORM_MAC
-        const auto wp = FileUtils::getInstance()->getWritablePath() + "lstg/";
-	if (FileUtils::getInstance()->isDirectoryExist(wp))
-		FileUtils::getInstance()->setWritablePath(wp);
+	const auto defaultWritablePath = FileUtils::getInstance()->getWritablePath();
+	if (defaultWritablePath.empty())
+	{
+		ccMessageBox("The default writable directory is unavailable.", "LuaSTG-x");
+		return false;
+	}
+	const auto wp = defaultWritablePath + "lstg/";
+	if (FileUtils::getInstance()->isDirectoryExist(wp) &&
+		!FileUtils::getInstance()->setWritablePath(wp))
+	{
+		ccMessageBox("Could not configure the writable directory.", "LuaSTG-x");
+		return false;
+	}
 #elif CC_TARGET_PLATFORM == CC_PLATFORM_LINUX
 #endif
 
@@ -121,12 +136,23 @@ bool AppFrame::applicationDidFinishLaunching()
 	::strftime(tmp, sizeof(tmp), "%H:%M:%S", ::localtime(&t));
 	LINFO("=== Application start at: %s ===", tmp);
 	LINFO("Build date: %s", getBuildDate());
-	LINFO("CPU name: %s", infoware::cpu::model_name().c_str());
-	const auto mem_info = infoware::system::memory();
-	constexpr uint64_t mem_factor = 1024 * 1024;
-	LINFO("Memory: %ldMB / %ldMB", mem_info.physical_available / mem_factor, mem_info.physical_total / mem_factor);
-	const auto os_info = infoware::system::os_info();
-	LINFO("OS name: %s", os_info.full_name.c_str());
+	const auto field = [](const cc::ValueMap& data, const char* key) {
+		const auto it = data.find(key);
+		return it == data.end() ? std::string{} : it->second.asString();
+	};
+	auto cpuName = field(cc::SystemInfo::getCpu(), "model");
+	if (cpuName.empty())
+		cpuName = field(cc::SystemInfo::getComputer(), "socModel");
+	LINFO("CPU/SoC: %s", cpuName.empty() ? "unknown" : cpuName.c_str());
+	const auto memory = cc::SystemInfo::getMemoryUsage();
+	const auto mib = [&](const char* key) {
+		const auto it = memory.find(key);
+		return it == memory.end() ? std::string("unknown") : std::to_string(it->second.asUint64() / 1048576);
+	};
+	LINFO("Memory (available / total MiB): %s / %s", mib("available").c_str(), mib("total").c_str());
+	const auto os = cc::SystemInfo::getOs();
+	const auto name = field(os, "name");
+	LINFO("OS: %s %s", name.empty() ? "unknown" : name.c_str(), field(os, "version").c_str());
 
 	// default FPS is set in lua
 	//Director::getInstance()->setAnimationInterval(1.0 / 60.0f);
@@ -160,19 +186,11 @@ bool AppFrame::applicationDidFinishLaunching()
 		lua_setglobal(L, "_ARGS");
 	}
 
-	InitGameObjectPropertyHash();
+	InitGameObjectPropertyHash(L);
 	CC_SAFE_DELETE(threadPool);
-	// note: on android, this is usually the number of current activated cores
-	const int nThr = std::thread::hardware_concurrency();
-	threadPool = new ThreadPool(std::max(1, std::min(nThr - 1, 3)));
-	if (nThr > 0)
-	{
-		LINFO("ThreadPool size: %d (core count: %d)", threadPool->size(), nThr);
-	}
-	else
-	{
-		LINFO("ThreadPool size: %d", threadPool->size());
-	}
+	const auto recommended = cc::threading::getRecommendedParallelism();
+	threadPool = new ThreadPool(std::min(recommended, 3u));
+	LINFO("ThreadPool size: %zu (recommended parallelism: %u)", threadPool->size(), recommended);
 
 	auto FU = FileUtils::getInstance();
 
@@ -191,10 +209,6 @@ cc = cc or {}
 ccb = ccb or {}
 ccui = ccui or {}
 ccexp = ccexp or {}
-for k, v in pairs(ax) do cc[k] = v end
-for k, v in pairs(axb) do ccb[k] = v end
-for k, v in pairs(axui) do ccui[k] = v end
-for k, v in pairs(axexp) do ccexp[k] = v end
 )__");
 #endif // CC_VERSION
 
@@ -208,7 +222,7 @@ for k, v in pairs(axexp) do ccexp[k] = v end
 	XINFO("\n    execute %s", fullPath.c_str());
 
 	engine->executeScriptFile(LLAUNCH_SCRIPT);
-	if (!Director::getInstance()->getOpenGLView())
+	if (!Director::getInstance()->getRenderView())
 	{
 		XERROR("no view created");
 		// this will give error message
@@ -222,7 +236,7 @@ void AppFrame::applicationDidEnterBackground()
 {
 	//TODO: should be mutex to framefunc
 	LuaEngine::getInstance()->executeGlobalFunction(LFUNC_LOSEFOCUS);
-	audio::Engine::onEnterBackground();
+	AudioEngine::onEnterBackground();
 
 	Director::getInstance()->stopAnimation();
 
@@ -234,7 +248,7 @@ void AppFrame::applicationWillEnterForeground()
 {
 	// note: pop message here may cause dead loop, make sure no error is thrown
 	LuaEngine::getInstance()->executeGlobalFunction(LFUNC_GAINFOCUS);
-	audio::Engine::onEnterForeground();
+	AudioEngine::onEnterForeground();
 	Director::getInstance()->startAnimation();
 }
 
@@ -243,9 +257,6 @@ AppFrame::AppFrame()
 	// LuaEngine
 	auto engine = LuaEngine::getInstance();
 	ScriptEngineManager::getInstance()->setScriptEngine(engine);
-#if CC_TARGET_PLATFORM != CC_PLATFORM_ANDROID
-	XFileUtils::start();
-#endif
 }
 
 AppFrame::~AppFrame()
@@ -254,6 +265,8 @@ AppFrame::~AppFrame()
 	{
 		frameShutdown(true);
 	}
+	// Also covers launch failures before frameInit changed the status.
+	clearAudioFileOpener();
 	CC_SAFE_DELETE(threadPool);
 }
 
@@ -271,7 +284,7 @@ double AppFrame::getFPS()
 void AppFrame::loadScript(const std::string& path)
 {
 	string err;
-	auto data = LRES.getBufferFromFile(path);
+	auto data = LRES.getFileData(path);
 	if (!data)
 	{
 		err = string("can't load script [") + path + "]";
@@ -281,8 +294,10 @@ void AppFrame::loadScript(const std::string& path)
 	}
 	// LUA_MULTRET will return the result
 	//if ((luaL_loadstring(L, s.c_str()) || lua_pcall(L, 0, LUA_MULTRET, 0)))
-	if (luaL_loadbuffer(L, (const char*)data->data(), (size_t)data->size(), path.c_str())
-		|| lua_pcall(L, 0, LUA_MULTRET, 0))
+	const auto loadResult = luaL_loadbuffer(L, (const char*)data->data(), (size_t)data->size(), path.c_str());
+	// Do not hold a C++ snapshot across Lua execution or luaL_error/longjmp.
+	data.reset();
+	if (loadResult || lua_pcall(L, 0, LUA_MULTRET, 0))
 	{
 		err = string("failed to compile [") + string(path) + "]:\n" + string(lua_tostring(L, -1));
 		LERROR("%s", err.c_str());
@@ -324,24 +339,15 @@ bool AppFrame::frameInit()
 		return false;
 	}
 
-	const auto wHelper = WindowHelper::getInstance();
-	//TODO: Mac & Linux
-#if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
-	auto winhelper = (WindowHelperWin32*)wHelper;
-	winhelper->SetHideIME(true);
-#elif CC_TARGET_PLATFORM == CC_PLATFORM_MAC
-#elif CC_TARGET_PLATFORM == CC_PLATFORM_LINUX
-#endif
-
 #ifdef CC_PLATFORM_PC
 	WindowHelperDesktop::getInstance()->setTitle("LuaSTG-x");
 #endif
 
-	audio::setLoggingFunction([](const std::string& s)
+	AudioEngine::setLoggingFunction([](const std::string& s)
 	{
 		LLOGGER.Log(LogType::Information, "%s", s.c_str());
 	});
-#ifndef LSTGX_NO_VIDEO
+#ifdef CC_ENABLE_VIDEO_TEXTURE
 	video::setLoggingFunction([](const std::string& s)
 	{
 		LLOGGER.Log(LogType::Information, "%s", s.c_str());
@@ -349,17 +355,18 @@ bool AppFrame::frameInit()
 #endif
 
 	// audio engine
-	if (!audio::Engine::init())
+	cc::input::detail::primeGamepadAudioPolicy();
+	if (!AudioEngine::init())
 	{
-		LERROR("Audio engine initialization failed: %s", audio::Engine::getLastError().c_str());
+		LERROR("Audio engine initialization failed: %s", AudioEngine::getLastError().c_str());
 		//return false;
 	}
 
 	auto director = Director::getInstance();
-	auto glv = director->getOpenGLView();
-	if (!glv)
+	auto renderView = director->getRenderView();
+	if (!renderView)
 	{
-		LERROR("OpenGLView not initialized");
+		LERROR("RenderView not initialized");
 		return false;
 	}
 
@@ -406,15 +413,16 @@ bool AppFrame::frameInit()
 
 	// focus callback
 #ifdef CC_PLATFORM_PC
-	e->addCustomEventListener(GLViewImpl::EVENT_WINDOW_FOCUSED, [](EventCustom*) {
+	e->addCustomEventListener(RenderViewImpl::EVENT_WINDOW_FOCUSED, [](EventCustom*) {
 		LuaEngine::getInstance()->executeGlobalFunction(LFUNC_GAINFOCUS);
 	});
-	e->addCustomEventListener(GLViewImpl::EVENT_WINDOW_UNFOCUSED, [](EventCustom*) {
+	e->addCustomEventListener(RenderViewImpl::EVENT_WINDOW_UNFOCUSED, [](EventCustom*) {
+		InputManager::getInstance()->clearState();
 		LuaEngine::getInstance()->executeGlobalFunction(LFUNC_LOSEFOCUS);
 	});
 
-	//e->addCustomEventListener(GLViewImpl::EVENT_WINDOW_RESIZED, [](EventCustom*) {
-	//	LINFO("glview_window_resized");
+	//e->addCustomEventListener(RenderViewImpl::EVENT_WINDOW_RESIZED, [](EventCustom*) {
+	//	LINFO("renderview_window_resized");
 	//});
 #endif
 
@@ -435,6 +443,7 @@ void AppFrame::frameShutdown(bool fromNative)
 			return;
 	}
 
+	resetLuaTextInput(L);
 	XRenderer::end();
 
 	gameObjectPool = nullptr;
@@ -451,7 +460,9 @@ void AppFrame::frameShutdown(bool fromNative)
 #endif
 
 	// note: must be after resources cleared
-	audio::Engine::end();
+	AudioEngine::end();
+	// The worker has stopped and resource cleanup can no longer open audio files.
+	clearAudioFileOpener();
 
 	InputManager::end();
 
@@ -462,6 +473,7 @@ void AppFrame::frameShutdown(bool fromNative)
 bool AppFrame::frameReset()
 {
 	status = Status::Initializing;
+	resetLuaTextInput(L);
 
 	gameObjectPool->ResetPool();
 	LINFO("clear GameObjectPool");
@@ -469,7 +481,7 @@ bool AppFrame::frameReset()
 	L = LuaEngine::getInstance()->getLuaStack()->getLuaState();
 	gameObjectPool->ResetLua(L);
 	RenderMode::clearModes();
-	audio::Engine::stop();
+	AudioEngine::stop();
 	InputManager::getInstance()->clearState();
 	LRES.clearLocalFileCache();
 	LMP.clear();
@@ -513,6 +525,51 @@ static void PVRFrameEnableControlWindow(bool bEnable)
 	RegCloseKey(hKey);
 }
 
+namespace
+{
+LONGLONG performanceTicks()
+{
+	LARGE_INTEGER ticks;
+	QueryPerformanceCounter(&ticks);
+	return ticks.QuadPart;
+}
+
+class Win32FramePacer
+{
+public:
+	explicit Win32FramePacer(LONGLONG frequency) : _frequency(frequency) {}
+
+	bool beforePoll(LONGLONG interval, bool previousFrameDrawn)
+	{
+		auto now = performanceTicks();
+		if (interval <= 0 || !previousFrameDrawn || interval != _interval)
+		{
+			_interval = interval;
+			_deadline = now + interval;
+			return false;
+		}
+		const bool late = now > _deadline;
+		if (!late)
+		{
+			const auto remainingMs = (_deadline - now) * 1000 / _frequency;
+			if (remainingMs > 1)
+				Sleep(static_cast<DWORD>(remainingMs - 1));
+			while ((now = performanceTicks()) < _deadline)
+				YieldProcessor();
+		}
+		_deadline += interval;
+		if (_deadline <= now)
+			_deadline = now + interval;
+		return late;
+	}
+
+private:
+	LONGLONG _frequency;
+	LONGLONG _interval = 0;
+	LONGLONG _deadline = 0;
+};
+}
+
 int AppFrame::run()
 {
 	PVRFrameEnableControlWindow(false);
@@ -524,93 +581,27 @@ int AppFrame::run()
 	if (TIMERR_NOERROR == timeGetDevCaps(&tc, sizeof(TIMECAPS)))
 	{
 		wTimerRes = std::min(std::max(tc.wPeriodMin, TARGET_RESOLUTION), tc.wPeriodMax);
-		timeBeginPeriod(wTimerRes);
+		if (timeBeginPeriod(wTimerRes) != TIMERR_NOERROR)
+			wTimerRes = 0;
 	}
-	LARGE_INTEGER nLast;
-	LARGE_INTEGER nNow;
-	QueryPerformanceCounter(&nLast);
-	initGLContextAttrs();
+	initRenderViewAttributes();
 	if (!applicationDidFinishLaunching())
 	{
+		if (wTimerRes)
+			timeEndPeriod(wTimerRes);
 		return 1;
 	}
 
 	auto director = Director::getInstance();
-	auto glview = director->getOpenGLView();
-	glview->retain();
-	LONG waitMS = 0L;
+	auto renderView = director->getRenderView();
+	renderView->retain();
 	LARGE_INTEGER freq;
 	QueryPerformanceFrequency(&freq);
-	//uint32_t timer = 0;
-	//double pe_t1 = 0;
-	StopWatch sw, sw2;
-	LONGLONG sleep_skip = 0LL;
-	auto hdc = wglGetCurrentDC();
-
+	Win32FramePacer pacer(freq.QuadPart);
+	bool drewFrame = false;
 	auto e = director->getEventDispatcher();
-	const auto listener = EventListenerCustom::create(Director::EVENT_AFTER_DRAW, [&](EventCustom* event)
-	{
-		// there will be strange frame drop on screen without this, although frame time is steady
-		//glFinish();
-
-		//if (glview->windowShouldClose())
-		//	return;
-
-		//const auto waitMS_max = _animationInterval.QuadPart * 1000LL / freq.QuadPart;
-		//LINFO("waitMS_max = %d, _animationInterval = %d", waitMS_max, _animationInterval.QuadPart);
-		QueryPerformanceCounter(&nNow);
-		LONGLONG interval = nNow.QuadPart - nLast.QuadPart;
-		const auto delta = interval - _animationInterval.QuadPart;
-		if (delta < 0LL)
-		{
-			const auto last = nLast.QuadPart + sleep_skip;
-			waitMS = (-delta - sleep_skip) * 1000LL / freq.QuadPart - 1L;
-			if (waitMS > 1L)
-				Sleep(waitMS);
-			//if (sleep_skip > 0LL)
-			//{
-			//	LINFO("skip %f, slept %d", double(sleep_skip) / freq.QuadPart * 1000, waitMS);
-			//}
-			sleep_skip = 0LL;
-
-			QueryPerformanceCounter(&nNow);
-			interval = nNow.QuadPart - last;
-			// note: interval may overflow sometime
-			if (interval < _animationInterval.QuadPart && interval > 0)
-			{
-				while (interval < _animationInterval.QuadPart)
-				{
-					QueryPerformanceCounter(&nNow);
-					interval = nNow.QuadPart - last;
-				}
-			}
-			nLast.QuadPart = nNow.QuadPart;
-			//else
-			//{
-			//	double got = double(interval) / freq.QuadPart * 1000;
-			//	double target = double(_animationInterval.QuadPart) / freq.QuadPart * 1000;
-			//	LINFO("oversleep %d, t: %d, %f / %f", timer, waitMS, got, target);
-			//}
-		}
-		else
-		{
-			sleep_skip = delta;
-			//if (double(delta) / freq.QuadPart > 2e-3)
-			//{
-			//	auto times = XProfiler::getInstance()->getAllLast();
-			//	string inf = "\n";
-			//	for(auto& it : times)
-			//	{
-			//		inf += StringUtils::format("%s = %.2f\n", it.first.c_str(), it.second * 1000);
-			//	}
-			//	LINFO("%s", inf.c_str());
-			//}
-			dropCounter++;
-			QueryPerformanceCounter(&nNow);
-			nLast.QuadPart = nNow.QuadPart;
-		}
-
-		//wglSwapLayerBuffers(hdc, WGL_SWAP_MAIN_PLANE);
+	const auto listener = EventListenerCustom::create(Director::EVENT_AFTER_DRAW, [&](EventCustom*) {
+		drewFrame = true;
 	});
 	e->addEventListenerWithFixedPriority(listener, 9);
 	const auto listener2 = EventListenerCustom::create(
@@ -621,23 +612,26 @@ int AppFrame::run()
 	e->addEventListenerWithFixedPriority(listener2, 1);
 	// TODO: why glfwPollEvents become slow sometimes?
 
-	while (!glview->windowShouldClose())
+	while (!renderView->windowShouldClose())
 	{
+		if (pacer.beforePoll(_animationInterval.QuadPart, drewFrame))
+			++dropCounter;
+		drewFrame = false;
 		XProfiler::getInstance()->tic("pullEvents");
 		director->mainLoop();
 
-		if (!director->isValid())
+		if (!renderView->windowShouldClose() && !director->isValid())
 		{
-			glview->pollEvents();
+			renderView->pollEvents();
 		}
 	}
-	if (glview->isOpenGLReady())
+	if (renderView->isRenderReady())
 	{
 		director->end();
 		director->mainLoop();
 		director = nullptr;
 	}
-	glview->release();
+	renderView->release();
 	if (wTimerRes != 0)
 	{
 		timeEndPeriod(wTimerRes);

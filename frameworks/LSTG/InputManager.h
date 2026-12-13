@@ -1,5 +1,8 @@
 ﻿#pragma once
-#include "ControllerHelper.h"
+
+#include "math/Vec2.h"
+
+#include <cstdint>
 
 #define LIM (*lstg::InputManager::getInstance())
 
@@ -25,10 +28,10 @@ namespace lstg
 		void setKeyState(int code, bool value);
 
 		// get last presesed key
-		int getLastKey() const { return lastKey; }
+		int getLastKey() const;
 
 		// get mouse position (to the left bottom)
-		cocos2d::Vec2 getMousePosition() const { return mousePosition; }
+		cc::Vec2 getMousePosition() const { return mousePosition; }
 
 		// if mouse button is pressed
 		bool getMouseState(int button);
@@ -42,10 +45,12 @@ namespace lstg
 		void setKeyboardHookEnabled(bool enabled);
 
 	private:
-		int32_t lastKey = 0;
-		bool KeyStateMap[256];
-		cocos2d::Vec2 mousePosition;
-		bool mouseState[3];
+		std::int32_t lastKey = 0;
+		bool textFocused = false;
+		bool capturedKeys[256]{};
+		cc::Vec2 mousePosition;
+		static constexpr int MouseButtonCount = 5;
+		bool mouseState[MouseButtonCount];
 		bool inputStateMap[256];
 
 		void* keyboardHook = nullptr;

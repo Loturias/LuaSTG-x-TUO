@@ -7,28 +7,25 @@
 #include "../Math/XIntersect.h"
 
 using namespace std;
-using namespace cocos2d;
+using namespace cc;
 using namespace lstg;
 
 #define USE_FASTCHECK 1
 
-GameObjectBentLaser::GameObjectBentLaser()
-{
-}
+GameObjectBentLaser::GameObjectBentLaser() = default;
 
 GameObjectBentLaser::~GameObjectBentLaser()
 {
 }
 
-GameObjectBentLaser* GameObjectBentLaser::create()
+cc::IntrusivePtr<GameObjectBentLaser> GameObjectBentLaser::create()
 {
-	auto ret = new (std::nothrow) GameObjectBentLaser();
+	cc::IntrusivePtr ret{new (std::nothrow) GameObjectBentLaser()};
 	if (ret)
 	{
 		ret->reset();
 		return ret;
 	}
-	CC_SAFE_DELETE(ret);
 	return nullptr;
 }
 

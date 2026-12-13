@@ -1,10 +1,10 @@
 #include "ResTexture.h"
-#include "cocos2d.h"
+#include "cocos.h"
 #include "Renderer.h"
 #include "AppFrame.h"
 
 using namespace std;
-using namespace cocos2d;
+using namespace cc;
 using namespace lstg;
 
 bool ResTexture::isTextureFlipped()
@@ -13,9 +13,9 @@ bool ResTexture::isTextureFlipped()
 		texture->getBackendTexture()->getTextureUsage() == TextureUsage::RENDER_TARGET;
 }
 
-void ResTexture::setTriangles(Triangles* tri)
+void ResTexture::setTriangles(cc::IntrusivePtr<Triangles> tri)
 {
-	triangles = tri;
+	triangles = std::move(tri);
 }
 
 bool ResTexture::render(const V3F_C4B_T2F_Quad& quad)
@@ -48,43 +48,32 @@ size_t ResTexture::getMemorySize()
 	return total;
 }
 
-ResTexture::ResTexture(const std::string& name, Texture2D* tex)
-: Resource(ResourceType::Texture, name), texture(tex)
+ResTexture::ResTexture(const std::string& name, cc::IntrusivePtr<Texture2D> tex)
+: Resource(ResourceType::Texture, name), texture(std::move(tex))
 {
 	const auto size = texture->getContentSize();
 	setTriangles(Triangles::createQuad(Vec2(size)));
 }
 
-ResTexture::~ResTexture()
-{
-	setTriangles(nullptr);
-}
-
-ResTexture* ResTexture::create(const std::string& name, const std::string& path)
+cc::IntrusivePtr<ResTexture> ResTexture::create(const std::string& name, const std::string& path)
 {
 	try
 	{
-		const auto data = LRES.getBufferFromFile(path);
+		const auto data = LRES.getFileData(path);
 		if (!data)
 			return nullptr;
-		// must use new
-		auto image = new Image();
-		auto tex = new Texture2D();
-		tex->autorelease();
+		cc::IntrusivePtr image{new Image()};
+		cc::IntrusivePtr tex{new Texture2D()};
 		if (image->initWithImageData(data->data(), data->size()))
 		{
-			if (tex->initWithImage(image))
+			if (tex->initWithImage(image.get()))
 			{
-				const auto ret = new (nothrow) ResTexture(name, tex);
+				cc::IntrusivePtr ret{new (nothrow) ResTexture(name, std::move(tex))};
 				if (ret)
 					ret->resPath = path;
-				// delete
-				delete image;
-				return ret;
+				return Resource::finishConstruction(std::move(ret));
 			}
 		}
-		// delete
-		delete image;
 	}
 	catch (...)
 	{
@@ -92,9 +81,10 @@ ResTexture* ResTexture::create(const std::string& name, const std::string& path)
 	return nullptr;
 }
 
-ResTexture* ResTexture::createWithTexture(const std::string& name, Texture2D* texture)
+cc::IntrusivePtr<ResTexture> ResTexture::createWithTexture(const std::string& name, cc::IntrusivePtr<Texture2D> texture)
 {
 	if (!texture)
 		return nullptr;
-	return new (nothrow) ResTexture(name, texture);
+	cc::IntrusivePtr owner{new (nothrow) ResTexture(name, std::move(texture))};
+	return Resource::finishConstruction(std::move(owner));
 }

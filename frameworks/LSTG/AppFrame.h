@@ -14,7 +14,7 @@ namespace lstg
 {
 	// main frame
 	class AppFrame :
-		public cocos2d::Application
+		public cc::Application
 	{
 		static AppFrame* sharedInstance;
 		static std::vector<std::string> cmdLineArgs;
@@ -50,7 +50,7 @@ namespace lstg
 		static void setCmdLineArgs(const std::vector<std::string>& args);
 		static const char* getBuildDate();
 
-		void initGLContextAttrs() override;
+		void initRenderViewAttributes() override;
 
 		bool applicationDidFinishLaunching() override;
 		void applicationDidEnterBackground() override;

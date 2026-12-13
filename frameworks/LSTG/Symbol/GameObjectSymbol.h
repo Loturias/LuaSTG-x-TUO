@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "cocos2d.h"
+#include "cocos.h"
 #include "../Object/GameObject.h"
 #include "../Object/GameObjectPropertyHash.h"
 #include <functional>
@@ -27,9 +27,11 @@ namespace lstg
 
 	namespace symbol
 	{
-		class ComputeNode : public cocos2d::Ref
+		class ComputeNode : public cc::Ref
 		{
 		public:
+		    ComputeNode() = default;
+
 			enum class Type
 			{
 				Number,
@@ -124,8 +126,8 @@ namespace lstg
 		protected:
 			std::string _name;
 			OperatorFunc _func;
-			cocos2d::Vector<ComputeNode*> inputs;
-			cocos2d::Vector<Operand*> outputs;
+			cc::Vector<ComputeNode*> inputs;
+			cc::Vector<Operand*> outputs;
 			bool executed = false;
 		protected:
 			static std::unordered_map<std::string, OperatorDef> registry;
@@ -137,8 +139,8 @@ namespace lstg
 			bool getInBoolean(uint32_t idx){ return inputs.at(idx)->getBoolean(); }
 			bool init(const std::string& name);
 		public:
-			static Operator* create(const std::string& name);
-			void addInput(ComputeNode* node);
+			static cc::IntrusivePtr<Operator> create(const std::string& name);
+			void addInput(cc::IntrusivePtr<ComputeNode> node);
 			bool check();
 
 			void execute();
@@ -170,12 +172,12 @@ namespace lstg
 		{
 			std::function<void()> eval;
 			std::string objField;
-			ComputeNode* rvalue = nullptr;
-			Operand* output = nullptr;
+			cc::IntrusivePtr<ComputeNode> rvalue;
+			cc::IntrusivePtr<Operand> output;
 		public:
-			static Assigment* create(ComputeNode* var);
-			static Assigment* createWithObjProperty(
-				const std::string& property, ComputeNode* var);
+			static cc::IntrusivePtr<Assigment> create(cc::IntrusivePtr<ComputeNode> var);
+			static cc::IntrusivePtr<Assigment> createWithObjProperty(
+				const std::string& property, cc::IntrusivePtr<ComputeNode> var);
 
 			float getNumber() override;
 			bool getBoolean() override;
@@ -186,30 +188,34 @@ namespace lstg
 
 			void exe() override;
 		private:	
-			bool initWithRValue(ComputeNode* var);
-			bool initWithObjProperty(const std::string& objProperty, ComputeNode* var);
+			bool initWithRValue(cc::IntrusivePtr<ComputeNode> var);
+			bool initWithObjProperty(const std::string& objProperty, cc::IntrusivePtr<ComputeNode> var);
 		public:
 			Assigment(){}
 			virtual ~Assigment();
 		};
 
-		class Block : public cocos2d::Ref
+		class Block : public cc::Ref
 		{
-			cocos2d::Vector<Statement*> statements;
+		public:
+		    Block() = default;
+		private:
+
+			cc::Vector<Statement*> statements;
 			bool require_luaobj = false;
 			bool is_atomic = true;
-			cocos2d::Vector<ComputeNode*> outputs;
+			cc::Vector<ComputeNode*> outputs;
 			uint32_t num_out = 0;
 
-			static cocos2d::Vector<Block*> created;
+			static cc::Vector<Block*> created;
 		public:
-			static Block* create();
+			static cc::IntrusivePtr<Block> create();
 
-			void push(Statement* s);
+			void push(cc::IntrusivePtr<Statement> s);
 			void clear();
 			void exe(GameObject* obj);
 
-			void addOutputNode(ComputeNode* node);
+			void addOutputNode(cc::IntrusivePtr<ComputeNode> node);
 			uint32_t getNumOutput() { return num_out; }
 			void executeLua(GameObject* obj);
 			void executeLua();

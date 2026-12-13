@@ -1,499 +1,550 @@
-﻿#include "ResourceMgr.h"
-#include "AppFrame.h"
-#include "Util/Utility.h"
-#include "unzip/unzip.h"
-#include "XFileUtils.h"
-#include "LogSystem.h"
+#include "ResourceMgr.h"
+#include "base/AsyncTaskPool.h"
+#include "io/core/MemoryStream.h"
+#include "io/zip/ZipReadAdapter.h"
+#include "io/zip/ZipReader.h"
+#include "platform/FileUtils.h"
+#include <cmath>
+#include <limits>
 
 using namespace std;
 using namespace lstg;
-using namespace cocos2d;
+using namespace cc;
 
-////////////////////////////////////////////////////////////////////////////////
-/// ResourcePack
-////////////////////////////////////////////////////////////////////////////////
-
-ResourcePack::ResourcePack()
+namespace
 {
-}
-
-ResourcePack::~ResourcePack()
-{
-	unzClose(zipFile);
-}
-
-bool ResourcePack::init(const std::string& path_, const std::string& passwd)
-{
-	path = path_;
-	password = passwd;
-	zlib_filefunc64_def tZlibFileFunc;
-	memset(&tZlibFileFunc, 0, sizeof(tZlibFileFunc));
-	fill_fopen64_filefunc(&tZlibFileFunc);
-	zipFile = unzOpen2_64(FileUtils::getInstance()->getSuitableFOpen(path).c_str(), &tZlibFileFunc);
-	if (!zipFile)
+	class FileSnapshotOwner final : public Ref
 	{
-		return false;
+	public:
+		FileSnapshotOwner(RefConstructionToken token, FileBytes bytes)
+			: Ref(token), bytes(std::move(bytes)) {}
+	private:
+		FileBytes bytes;
+	};
+
+	string bytesToString(const FileBytes& data)
+	{
+		return data && !data->empty()
+			? string(reinterpret_cast<const char*>(data->data()), data->size()) : string{};
 	}
-	loadAllFileInfo();
-	return true;
-}
 
-void ResourcePack::loadAllFileInfo()
-{
-	sizeCompr = sizeUcompr = 0;
-	int status = unzGoToFirstFile(zipFile);
-	while (UNZ_OK == status)
+	Buffer* bufferView(const string& key, const FileBytes& data,
+		unordered_map<string, pair<FileBytes, cc::IntrusivePtr<Buffer>>>& views)
 	{
-		ZipFile f;
-		char zipName[MAX_PATH];
-		if (UNZ_OK == unzGetCurrentFileInfo(zipFile, &f.info, zipName, sizeof(zipName), nullptr, 0, nullptr, 0))
-		{
-			// note that f can be a file or folder
-			f.path = zipName;
-			f.pos = unzGetOffset64(zipFile);
-			// there may be duplicated path in a zip file, use the latter
-			if (files.find(f.path) != files.end())
-			{
-				LWARNING("ResourcePack '%s' has duplicate path '%s'", path.c_str(), f.path.c_str());
-			}
-			files[f.path] = f;
-			sizeCompr += f.info.compressed_size;
-			sizeUcompr += f.info.uncompressed_size;
-		}
-		status = unzGoToNextFile(zipFile);
-	}
-}
-
-Buffer* ResourcePack::loadFile(const std::string& fpath)
-{
-	const auto it = files.find(fpath);
-	if (it == files.end())
-		return nullptr;
-	auto pwd = password.empty() ? nullptr : password.c_str();
-	const auto check1 = unzSetOffset64(zipFile, it->second.pos) != UNZ_OK;
-	const auto open_ret = unzOpenCurrentFilePassword(zipFile, pwd);
-	const auto check2 = open_ret != UNZ_OK;
-	if (check1)
-		XERROR("can't set offset at %ld", it->second.pos);
-	if (check2)
-		XERROR("can't open file: %d", open_ret);
-	if (check1 || check2)
-	{
-		return nullptr;
-	}
-	auto ret = Buffer::create();
-	try
-	{
-		const auto unc_size = it->second.info.uncompressed_size;
-		ret->resize(sizeof(unsigned char) * unc_size);
-		if (unzReadCurrentFile(zipFile, ret->data(), unc_size) < 0)
-		{
-			unzCloseCurrentFile(zipFile);
+		if (!data)
 			return nullptr;
-		}
-	}
-	catch (const bad_alloc&)
-	{
-		unzCloseCurrentFile(zipFile);
-		XERROR("OOM");
-		return nullptr;
-	}
-	unzCloseCurrentFile(zipFile);
-	ret->setWritable(false);
-	ret->setResizable(false);
-	return ret;
-}
-
-ResourcePack* ResourcePack::create(const std::string& fullPath, const std::string& password)
-{
-	auto ret = new (std::nothrow) ResourcePack();
-	if (ret && ret->init(fullPath, password))
-	{
-		ret->autorelease();
+		const auto source = views.find(key);
+		if (source != views.end() && source->second.first == data)
+			return source->second.second;
+		const auto ret = Buffer::create();
+		if (!ret)
+			return nullptr;
+		ret->assign_values(*data);
+		ret->setWritable(false);
+		ret->setResizable(false);
+		views.insert_or_assign(key, make_pair(data, cc::IntrusivePtr<Buffer>{ret}));
 		return ret;
 	}
-	CC_SAFE_DELETE(ret);
-	return nullptr;
-}
 
-std::string ResourcePack::getPath() const
-{
-	return path;
-}
-
-size_t ResourcePack::getFileCount() const
-{
-	return files.size();
-}
-
-bool ResourcePack::isFileOrDirectoryExist(const std::string& fpath) const
-{
-	return files.find(fpath) != files.end();
-}
-
-uint32_t ResourcePack::getCRC32(const std::string& fpath)
-{
-	const auto it = files.find(fpath);
-	if (it != files.end())
-		return it->second.info.crc;
-	return 0;
-}
-
-uint32_t ResourcePack::getCompressedSize(const std::string& fpath)
-{
-	const auto it = files.find(fpath);
-	if (it != files.end())
-		return it->second.info.compressed_size;
-	return 0;
-}
-
-uint32_t ResourcePack::getUncompressedSize(const std::string& fpath)
-{
-	const auto it = files.find(fpath);
-	if (it != files.end())
-		return it->second.info.uncompressed_size;
-	return 0;
-}
-
-Buffer* ResourcePack::loadAndCache(const string& fpath)
-{
-	lock_guard<mutex> lock(mut);
-
-	const auto it = loadedFiles.find(fpath);
-	if (it != loadedFiles.end())
-		return it->second;
-	const auto data = loadFile(fpath);
-	if (data)
+	string cacheKey(const FileHit& hit)
 	{
-		loadedFiles.insert(fpath, data);
-		return data;
+		return to_string(hit.adapterId()) + ':' + hit.entry().entryKey;
 	}
+
+	const ZipReadAdapter* zipAdapter(const FileHit& hit)
+	{
+		return dynamic_cast<const ZipReadAdapter*>(hit.adapter().get());
+	}
+
+	template<class Work>
+	void cacheAsync(const function<void()>& callback, Work&& work)
+	{
+		AsyncTaskPool::getInstance()->enqueue(AsyncTaskPool::TaskType::TASK_IO,
+			[callback](void*) { if (callback) callback(); }, nullptr, std::forward<Work>(work));
+	}
+}
+
+struct ResourcePack::State
+{
+	string path;
+	float priority = 0;
+	archive::ZipReader::Ptr reader;
+	shared_ptr<ZipReadAdapter> adapter;
+
+	void cacheAll() const
+	{
+		for (const auto& entry : reader->entries())
+			if (entry.type == archive::EntryType::File)
+				adapter->readBytes(entry.name);
+	}
+};
+
+ResourcePack::ResourcePack() : state(make_shared<State>()) {}
+ResourcePack::~ResourcePack() = default;
+
+bool ResourcePack::init(const string& path, const string& password)
+{
+	archive::ZipReadOptions options;
+	options.password = password;
+	auto reader = archive::ZipReader::openFile(path, options);
+	if (!reader)
+		return false;
+	cc::ZipMountOptions mountOptions;
+	mountOptions.entry.temporaryDirectory = FileUtils::getInstance()->getWritablePath();
+	auto adapter = ZipReadAdapter::create(reader.value, {""}, mountOptions);
+	if (!adapter)
+		return false;
+	state->path = path;
+	state->reader = std::move(reader.value);
+	state->adapter = std::move(adapter.value);
+	return true;
+}
+
+cc::IntrusivePtr<ResourcePack> ResourcePack::create(const string& fullPath, const string& password)
+{
+	try
+	{
+		cc::IntrusivePtr ret{new ResourcePack()};
+		if (ret->init(fullPath, password))
+			return ret;
+	}
+	catch (const bad_alloc&) {}
+	catch (const length_error&) {}
 	return nullptr;
 }
 
-std::string ResourcePack::getStringFromFile(const std::string& fpath)
+string ResourcePack::getPath() const { return state->path; }
+size_t ResourcePack::getFileCount() const { return state->reader->entries().size(); }
+bool ResourcePack::isFileOrDirectoryExist(const string& path) const
 {
-	const auto data = loadAndCache(fpath);
-	if (!data)
-		return "";
-	return data->to_string();
+	return state->adapter->containsEntry(path);
 }
 
-bool ResourcePack::cacheFile(const std::string& fpath)
+float ResourcePack::getPriority() const
 {
-	return !!loadAndCache(fpath);
+	if (adapterId)
+		for (const auto& adapter : FileUtils::getInstance()->getReadAdapters())
+			if (adapter.id == adapterId)
+				return adapter.priority;
+	return state->priority;
 }
 
-void ResourcePack::cacheFileAsync(const std::string& fpath, const std::function<void()>& callback)
+void ResourcePack::setPriority(float value)
 {
-	this->retain();
-	const auto cb = [this, callback](void*)
+	if (std::isfinite(value) &&
+		(!adapterId || FileUtils::getInstance()->setAdapterPriority(adapterId, value)))
+		state->priority = value;
+}
+
+uint32_t ResourcePack::getCRC32(const string& path)
+{
+	const auto info = state->adapter->entryInfo(path);
+	return info ? info->crc.value_or(0) : 0;
+}
+
+uint64_t ResourcePack::getCompressedSize(const string& path)
+{
+	const auto info = state->adapter->entryInfo(path);
+	return info ? info->compressedSize.value_or(0) : 0;
+}
+
+uint64_t ResourcePack::getUncompressedSize(const string& path)
+{
+	const auto info = state->adapter->entryInfo(path);
+	return info ? info->size.value_or(0) : 0;
+}
+
+FileBytes ResourcePack::getFileData(const string& path)
+{
+	return state->adapter->readBytes(path).value;
+}
+
+Buffer* ResourcePack::loadAndCache(const string& path)
+{
+	try
 	{
-		this->release();
-		if (callback)
-			callback();
-	};
-	const auto task = [this, fpath]()
-	{
-		this->loadAndCache(fpath);
-	};
-	AsyncTaskPool::getInstance()->enqueue(
-		AsyncTaskPool::TaskType::TASK_IO, cb, nullptr, task);
+		const auto info = state->adapter->entryInfo(path);
+		return info ? bufferView(info->name, getFileData(info->name), bufferViews) : nullptr;
+	}
+	catch (const bad_alloc&) { return nullptr; }
+	catch (const length_error&) { return nullptr; }
 }
 
-void ResourcePack::cacheAllFiles()
+string ResourcePack::getStringFromFile(const string& path) { return bytesToString(getFileData(path)); }
+bool ResourcePack::cacheFile(const string& path) { return !!getFileData(path); }
+
+void ResourcePack::cacheFileAsync(const string& path, const function<void()>& callback)
 {
-	for (auto& f : files)
-		loadAndCache(f.first);
+	cacheAsync(callback, [archive = state->adapter, path]() { archive->readBytes(path); });
 }
 
-void ResourcePack::cacheAllFilesAsync(const std::function<void()>& callback)
+void ResourcePack::cacheAllFiles() { state->cacheAll(); }
+
+void ResourcePack::cacheAllFilesAsync(const function<void()>& callback)
 {
-	this->retain();
-	const auto cb = [this, callback](void*)
-	{
-		this->release();
-		if (callback)
-			callback();
-	};
-	const auto task = [this]()
-	{
-		this->cacheAllFiles();
-	};
-	AsyncTaskPool::getInstance()->enqueue(
-		AsyncTaskPool::TaskType::TASK_IO, cb, nullptr, task);
+	cacheAsync(callback, [archive = state]() { archive->cacheAll(); });
 }
 
-bool ResourcePack::isFileCached(const std::string& fpath)
-{
-	lock_guard<mutex> lock(mut);
-	return loadedFiles.find(fpath) != loadedFiles.end();
-}
+bool ResourcePack::isFileCached(const string& path) { return state->adapter->isCached(path); }
 
-bool ResourcePack::removeFileCache(const std::string& fpath)
+bool ResourcePack::removeFileCache(const string& path)
 {
-	lock_guard<mutex> lock(mut);
-	const auto it = loadedFiles.find(fpath);
-	if (it == loadedFiles.end())
-		return false;
-	loadedFiles.erase(it);
-	return true;
+	if (const auto info = state->adapter->entryInfo(path))
+		bufferViews.erase(info->name);
+	return state->adapter->removeCached(path);
 }
 
 void ResourcePack::clearFileCache()
 {
-	lock_guard<mutex> lock(mut);
-	loadedFiles.clear();
+	bufferViews.clear();
+	state->adapter->clearCache();
 }
 
-size_t ResourcePack::getFileCacheSize()
-{
-	size_t total = 0;
-	for (auto&& it : loadedFiles)
-		total += it.second->size();
-	return total;
-}
+size_t ResourcePack::getFileCacheSize() { return state->adapter->cachedBytes(); }
 
 vector<string> ResourcePack::listFiles()
 {
-	lock_guard<mutex> lock(mut);
-	vector<string> ret;
-	for (auto& f : files)
-		ret.push_back(f.first);
-	return ret;
+	vector<string> files;
+	for (const auto& entry : state->reader->entries())
+		files.push_back(entry.name);
+	return files;
 }
 
-vector<string> ResourcePack::listCachedFiles()
-{
-	lock_guard<mutex> lock(mut);
-	vector<string> ret;
-	for (auto& f : loadedFiles)
-		ret.push_back(f.first);
-	return ret;
-}
+vector<string> ResourcePack::listCachedFiles() { return state->adapter->cachedEntryNames(); }
 
-////////////////////////////////////////////////////////////////////////////////
-/// ResourceMgr
-////////////////////////////////////////////////////////////////////////////////
-
-ResourceMgr::ResourceMgr()
-{
-}
-
-ResourceMgr::~ResourceMgr()
-{
-}
-
+ResourceMgr::ResourceMgr() = default;
+ResourceMgr::~ResourceMgr() = default;
 ResourceMgr* ResourceMgr::getInstance()
 {
-	static ResourceMgr ins;
-	return &ins;
+	static ResourceMgr instance;
+	return &instance;
 }
 
-Buffer* ResourceMgr::loadLocalFileAndCache(const std::string& fpath)
+io::Result<FileBytes> ResourceMgr::readFileHit(const FileHit& hit)
 {
-	lock_guard<mutex> lock(mut);
-	// from cache
-	const auto it = localFiles.find(fpath);
-	if (it != localFiles.end())
-		return it->second;
-	// from local path
+	using Result = io::Result<FileBytes>;
+	if (!hit.adapterId())
+		return Result::failure({io::ErrorCode::NotFound});
+	if (const auto zip = zipAdapter(hit))
+		return zip->readBytes(hit.entry().entryKey);
 	try
 	{
-		const auto data = Buffer::create();
-		const auto path = FileUtils::getInstance()->fullPathForFilename(fpath);
-		if (FileUtils::getInstance()->getContents(path, data) == FileUtils::Status::OK)
+		io::StreamError error;
+		const auto data = localFiles.load(cacheKey(hit), [&hit, &error]() -> FileBytes
 		{
-			localFiles.insert(fpath, data);
-			data->setWritable(false);
-			data->setResizable(false);
-			return data;
-		}
+			auto file = FileUtils::getInstance()->openRead(hit);
+			if (!file)
+			{
+				error = file.error;
+				return nullptr;
+			}
+			const auto size = file.value->size();
+			if (size < 0 || static_cast<uint64_t>(size) > numeric_limits<size_t>::max())
+			{
+				error = {size < 0 ? io::ErrorCode::IoError : io::ErrorCode::Overflow};
+				return nullptr;
+			}
+			auto bytes = make_shared<vector<uint8_t>>(static_cast<size_t>(size));
+			size_t offset = 0;
+			while (offset < bytes->size())
+			{
+				const auto chunk = min(bytes->size() - offset, size_t(numeric_limits<int>::max()));
+				const auto amount = file.value->read(bytes->data() + offset, static_cast<unsigned>(chunk));
+				if (amount <= 0)
+				{
+					error = {io::ErrorCode::IoError};
+					return nullptr;
+				}
+				offset += amount;
+			}
+			if (file.value->close() == 0)
+				return bytes;
+			error = {io::ErrorCode::IoError};
+			return nullptr;
+		});
+		return data ? Result::success(data) : Result::failure(error);
 	}
-	catch (const bad_alloc&)
-	{
-		XERROR("OOM");
-	}
-	return nullptr;
+	catch (const bad_alloc&) { return Result::failure({io::ErrorCode::OutOfMemory}); }
+	catch (const length_error&) { return Result::failure({io::ErrorCode::Overflow}); }
 }
 
-std::string ResourceMgr::getStringFromLocalFile(const std::string& fpath)
+Buffer* ResourceMgr::loadLocalFileAndCache(const string& path)
 {
-	const auto data = loadLocalFileAndCache(fpath);
-	if (!data)
-		return "";
-	return data->to_string();
+	const auto hit = FileUtils::getInstance()->findPlatformFile(path);
+	if (!hit)
+		return nullptr;
+	try { return bufferView(cacheKey(hit.value), readFileHit(hit.value).value, localBuffers); }
+	catch (const bad_alloc&) { return nullptr; }
+	catch (const length_error&) { return nullptr; }
 }
 
-bool ResourceMgr::cacheLocalFile(const std::string& fpath)
+string ResourceMgr::getStringFromLocalFile(const string& path)
 {
-	return !!loadLocalFileAndCache(fpath);
+	const auto hit = FileUtils::getInstance()->findPlatformFile(path);
+	return hit ? bytesToString(readFileHit(hit.value).value) : string{};
 }
 
-void ResourceMgr::cacheLocalFileAsync(const std::string& fpath, const std::function<void()>& callback)
+bool ResourceMgr::cacheLocalFile(const string& path)
 {
-	const auto cb = [callback](void*)
-	{
-		if (callback)
-			callback();
-	};
-	const auto task = [this, fpath]()
-	{
-		this->cacheLocalFile(fpath);
-	};
-	AsyncTaskPool::getInstance()->enqueue(
-		AsyncTaskPool::TaskType::TASK_IO, cb, nullptr, task);
+	const auto hit = FileUtils::getInstance()->findPlatformFile(path);
+	return hit && cacheFileHit(hit.value);
 }
 
-bool ResourceMgr::isLocalFileCached(const std::string& fpath)
+void ResourceMgr::cacheLocalFileAsync(const string& path, const function<void()>& callback)
 {
-	lock_guard<mutex> lock(mut);
-	return localFiles.find(fpath) != localFiles.end();
+	cacheFileHitAsync(FileUtils::getInstance()->findPlatformFile(path).value, callback);
 }
 
-bool ResourceMgr::removeLocalFileCache(const std::string& fpath)
+bool ResourceMgr::isLocalFileCached(const string& path)
 {
-	lock_guard<mutex> lock(mut);
-	const auto it = localFiles.find(fpath);
-	if (it == localFiles.end())
-		return false;
-	localFiles.erase(it);
-	return true;
+	const auto hit = FileUtils::getInstance()->findPlatformFile(path);
+	return hit && localFiles.contains(cacheKey(hit.value));
+}
+
+bool ResourceMgr::removeLocalFileCache(const string& path)
+{
+	const auto hit = FileUtils::getInstance()->findPlatformFile(path);
+	return hit && removeFileHitCache(hit.value);
 }
 
 void ResourceMgr::clearLocalFileCache()
 {
-	lock_guard<mutex> lock(mut);
+	localBuffers.clear();
 	localFiles.clear();
 }
 
 vector<string> ResourceMgr::listCachedLocalFiles()
 {
-	lock_guard<mutex> lock(mut);
-	vector<string> ret;
-	for (auto& it : localFiles)
-		ret.push_back(it.first);
-	return ret;
+	auto entries = localFiles.list();
+	for (auto& entry : entries)
+		entry.erase(0, entry.find(':') + 1);
+	return entries;
 }
 
 size_t ResourceMgr::getFileCacheSize()
 {
-	size_t total = 0;
-	for (auto&& it : packs)
-		total += it.second->getFileCacheSize();
-	for (auto&& it : localFiles)
-		total += it.second->size();
+	size_t total = localFiles.size();
+	for (const auto& pack : packs)
+		total += pack.second->getFileCacheSize();
 	return total;
 }
 
-ResourcePack* ResourceMgr::loadResourcePack(const std::string& fullPath, const std::string& password)
+string ResourceMgr::resolvePackAlias(const string& path) const
 {
-	const auto loaded = getResourcePack(fullPath);
-	if (loaded)
-		return loaded;
-	const auto pack = ResourcePack::create(fullPath, password);
-	if (!pack)
-		return nullptr;
-	pack->setPriority(packs.size());
-	packs.insert(fullPath, pack);
-	return pack;
+	auto key = path;
+	replace(key.begin(), key.end(), '\\', '/');
+	const auto alias = packAliases.find(key);
+	return alias != packAliases.end() ? alias->second : key;
 }
 
-bool ResourceMgr::isResourcePackLoaded(const std::string& packPath)
+ResourcePack* ResourceMgr::loadResourcePack(const string& path, const string& password)
 {
-	return !!getResourcePack(packPath);
+	if (const auto loaded = getResourcePack(path))
+		return loaded;
+	auto fu = FileUtils::getInstance();
+	for (const auto& info : fu->getReadAdapters())
+	{
+		if (info.kind != "physical")
+			continue;
+		const auto hit = fu->findFileIn(info.id, path);
+		if (!hit && hit.error.code != io::ErrorCode::NotFound)
+			return nullptr;
+		if (!hit || !hit.value.entry().nativePath)
+			continue;
+		const auto& nativePath = *hit.value.entry().nativePath;
+		auto pack = cc::IntrusivePtr<ResourcePack>{getResourcePack(nativePath)};
+		if (!pack)
+		{
+			pack = ResourcePack::create(nativePath, password);
+			if (!pack)
+				return nullptr;
+			pack->setPriority(static_cast<float>(nextPackPriority));
+			addResourcePack(pack, false);
+			if (!pack->adapterId)
+				return nullptr;
+			++nextPackPriority;
+		}
+		packAliases.insert_or_assign(resolvePackAlias(path), resolvePackAlias(nativePath));
+		return pack;
+	}
+	return nullptr;
 }
+
+bool ResourceMgr::isResourcePackLoaded(const string& path) { return !!getResourcePack(path); }
 
 void ResourceMgr::addResourcePack(ResourcePack* pack, bool override)
 {
-	if (!override && isResourcePackLoaded(pack->getPath()))
+	if (!pack || pack->adapterId)
 		return;
-	packs.insert(pack->getPath(), pack);
+	const auto key = resolvePackAlias(pack->getPath());
+	const auto it = packs.find(key);
+	const auto previous = it == packs.end() ? nullptr : it->second;
+	if (previous && !override)
+		return;
+	const auto previousPriority = previous ? previous->getPriority() : 0;
+	auto fu = FileUtils::getInstance();
+	const auto registration = previous
+		? fu->replaceReadAdapter(previous->adapterId, key, pack->state->adapter, pack->getPriority())
+		: fu->registerReadAdapter(key, pack->state->adapter, pack->getPriority());
+	if (!registration)
+		return;
+	if (previous)
+	{
+		previous->state->priority = previousPriority;
+		previous->adapterId = 0;
+	}
+	pack->adapterId = registration.value;
+	packs.insert(key, pack);
 }
 
-bool ResourceMgr::unloadResourcePack(const std::string& path)
+bool ResourceMgr::unloadResourcePack(const string& path)
 {
-	const auto it = packs.find(path);
+	const auto key = resolvePackAlias(path);
+	const auto it = packs.find(key);
 	if (it == packs.end())
 		return false;
+	auto pack = it->second;
+	pack->state->priority = pack->getPriority();
+	if (!FileUtils::getInstance()->unregisterReadAdapter(pack->adapterId))
+		return false;
+	pack->adapterId = 0;
 	packs.erase(it);
+	std::erase_if(packAliases, [&key](const auto& alias) { return alias.second == key; });
 	return true;
 }
 
 void ResourceMgr::unloadAllResourcePacks()
 {
-	packs.clear();
+	vector<string> paths;
+	for (const auto& pack : packs)
+		paths.push_back(pack.first);
+	for (const auto& path : paths)
+		unloadResourcePack(path);
 }
 
-ResourcePack* ResourceMgr::getResourcePack(const std::string& packPath)
+ResourcePack* ResourceMgr::getResourcePack(const string& path)
 {
-	const auto it = packs.find(packPath);
-	if (it != packs.end())
-		return it->second;
-	return nullptr;
+	const auto it = packs.find(resolvePackAlias(path));
+	return it == packs.end() ? nullptr : it->second;
 }
 
 vector<ResourcePack*> ResourceMgr::getResourcePacks()
 {
-	vector<ResourcePack*> ret;
-	for (auto& it : packs)
-		ret.push_back(it.second);
-	// ResourcePack with higher priority will be put at front
-	std::sort(ret.begin(), ret.end(),[](ResourcePack* a, ResourcePack* b)
-	{
-		return a->getPriority() > b->getPriority();
-	});
-	return ret;
+	vector<ResourcePack*> ordered;
+	for (const auto& adapter : FileUtils::getInstance()->getReadAdapters())
+		if (auto pack = getResourcePack(adapter.name); pack && pack->adapterId == adapter.id)
+			ordered.push_back(pack);
+	return ordered;
 }
 
-bool ResourceMgr::isFileOrDirectoryExist(const std::string& fpath) const
+ResourcePack* ResourceMgr::getResourcePackForHit(const FileHit& hit)
 {
-	if (fpath.empty())
-		return false;
-	for (auto& it: packs)
-	{
-		if (it.second->isFileOrDirectoryExist(fpath))
+	auto pack = getResourcePack(hit.name());
+	return pack && pack->adapterId == hit.adapterId() ? pack : nullptr;
+}
+
+bool ResourceMgr::isFileOrDirectoryExist(const string& path) const
+{
+	const auto matches = FileUtils::getInstance()->findAllFiles(path);
+	if (matches)
+		for (const auto& hit : matches.value)
+			if (zipAdapter(hit))
+				return true;
+	for (const auto& pack : packs)
+		if (pack.second->isFileOrDirectoryExist(path))
 			return true;
-	}
 	return false;
 }
 
-Buffer* ResourceMgr::getBufferFromFile(const std::string& filePath)
+FileBytes ResourceMgr::getFileData(const string& path)
 {
-	// from packs
-	for (auto& it : getResourcePacks())
-	{
-		const auto d = it->loadAndCache(filePath);
-		if (d)
-			return d;
-	}
-	// from cache or local path
-	return loadLocalFileAndCache(filePath);
+	const auto hit = FileUtils::getInstance()->findFile(path);
+	return hit ? readFileHit(hit.value).value : nullptr;
 }
 
-std::string ResourceMgr::getStringFromFile(const std::string& filePath)
+bool ResourceMgr::cacheFileHit(const FileHit& hit) { return !!readFileHit(hit); }
+
+void ResourceMgr::cacheFileHitAsync(const FileHit& hit, const function<void()>& callback)
 {
-	// from packs
-	for (auto& it : getResourcePacks())
-	{
-		const auto d = it->loadAndCache(filePath);
-		if (d)
-			return d->to_string();
-	}
-	// from cache or local path
-	return getStringFromLocalFile(filePath);
+	cacheAsync(callback, [this, hit]() { readFileHit(hit); });
 }
 
-bool ResourceMgr::extractFile(const string& filePath, const string& targetPath)
+bool ResourceMgr::removeFileHitCache(const FileHit& hit)
 {
-	const auto data = getBufferFromFile(filePath);
+	if (!hit.adapterId())
+		return false;
+	if (const auto zip = zipAdapter(hit))
+	{
+		if (const auto pack = getResourcePackForHit(hit))
+			if (const auto entry = zip->entryInfo(hit.entry().entryKey))
+				pack->bufferViews.erase(entry->name);
+		return zip->removeCached(hit.entry().entryKey);
+	}
+	const auto key = cacheKey(hit);
+	localBuffers.erase(key);
+	return localFiles.remove(key);
+}
+
+io::Result<io::StreamPtr> ResourceMgr::openReadStream(const string& path)
+{
+	const auto hit = FileUtils::getInstance()->findFile(path);
+	if (!hit)
+		return io::Result<io::StreamPtr>::failure(hit.error);
+	auto bytes = readFileHit(hit.value);
+	return bytes ? openFileSnapshot(bytes.value) : io::Result<io::StreamPtr>::failure(bytes.error);
+}
+
+io::Result<io::StreamPtr> ResourceMgr::openFileSnapshot(const FileBytes& bytes)
+{
+	using Output = io::Result<io::StreamPtr>;
+	if (!bytes)
+		return Output::failure({io::ErrorCode::IoError});
+	try
+	{
+		auto owner = makeThreadSafeRef<FileSnapshotOwner>(bytes);
+		auto stream = io::MemoryStream::borrow(bytes->data(), bytes->size(), std::move(owner));
+		if (!stream)
+			return Output::failure(stream.error);
+		return Output::success(std::move(stream.value));
+	}
+	catch (const bad_alloc&) { return Output::failure({io::ErrorCode::OutOfMemory}); }
+}
+
+Buffer* ResourceMgr::getBufferFromFile(const string& path)
+{
+	const auto hit = FileUtils::getInstance()->findFile(path);
+	if (!hit)
+		return nullptr;
+	try
+	{
+		if (const auto pack = getResourcePackForHit(hit.value))
+			return pack->loadAndCache(hit.value.entry().entryKey);
+		return bufferView(cacheKey(hit.value), readFileHit(hit.value).value, localBuffers);
+	}
+	catch (const bad_alloc&) { return nullptr; }
+	catch (const length_error&) { return nullptr; }
+}
+
+string ResourceMgr::getStringFromFile(const string& path) { return bytesToString(getFileData(path)); }
+
+bool ResourceMgr::extractFile(const string& path, const string& target)
+{
+	const auto data = getFileData(path);
 	if (!data)
 		return false;
-	Data d;
-	d.fastSet(data->data(), data->size());
-	const auto ret = FileUtils::getInstance()->writeDataToFile(d, targetPath);
-	d.fastSet(nullptr, 0);
-	return ret;
+	const auto file = FileUtils::getInstance()->openFileStream(target, FileStream::Mode::WRITE);
+	if (!file || !file->isOpen())
+		return false;
+	size_t offset = 0;
+	while (offset < data->size())
+	{
+		const auto length = static_cast<unsigned>(min(data->size() - offset, size_t(numeric_limits<int>::max())));
+		const auto count = file->write(data->data() + offset, length);
+		if (count <= 0)
+			return false;
+		offset += count;
+	}
+	return file->close() == 0;
 }
 
 void ResourceMgr::clear()

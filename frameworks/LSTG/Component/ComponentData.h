@@ -1,15 +1,18 @@
 ﻿#pragma once
-#include "cocos2d.h"
+#include "cocos.h"
 
 namespace lstg
 {
-	class ComponentData : public cocos2d::Ref
+	class ComponentData : public cc::Ref
 	{
+	public:
+	    ComponentData() = default;
+
 	protected:
 		virtual bool init();
 	public:
 		virtual ~ComponentData(){}
-		ComponentData* clone() { return nullptr; }
+		cc::IntrusivePtr<ComponentData> clone() { return nullptr; }
 	};
 }
 

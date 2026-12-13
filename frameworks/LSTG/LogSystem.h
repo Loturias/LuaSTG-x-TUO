@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "cocos2d.h"
+#include "cocos.h"
 #include <fstream>
 #include <functional>
 
@@ -24,7 +24,7 @@ namespace lstg
 		Error
 	};
 
-	class LogSystem : protected cocos2d::Ref
+	class LogSystem : public cc::Ref
 	{
 	public:
 

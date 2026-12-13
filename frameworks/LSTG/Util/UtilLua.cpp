@@ -1,5 +1,5 @@
 ﻿#include "UtilLua.h"
-#include "scripting/lua-bindings/manual/CCLuaEngine.h"
+#include "scripting/lua-bindings/manual/LuaEngine.h"
 #include "scripting/lua-bindings/manual/LuaBasicConversions.h"
 #include "Utility.h"
 #include "AppFrame.h"
@@ -13,7 +13,7 @@
 
 using namespace std;
 using namespace lstg;
-using namespace cocos2d;
+using namespace cc;
 
 using ::lua::luaval_field_to_native;
 using ::lua::native_to_luaval_field;
@@ -536,6 +536,7 @@ bool lstg::lua::luaval_to_cptr(lua_State* L, int lo, void** outValue)
 			*outValue = ret;
 			return true;
 		}
+		lua_pop(L, 1); // remove only the helper's error, preserving caller inputs
 		*outValue = nullptr;
 		return false;
 	}
@@ -598,7 +599,8 @@ bool lstg::lua::luaval_to_async_callback(lua_State* L, int lo, std::function<voi
 	{
 		*outValue = [=]()
 		{
-			LuaEngine::getInstance()->getLuaStack()->executeFunctionByHandler(handler, 0);
+			auto stack = LuaEngine::getInstance()->getLuaStack();
+			stack->executeCallback([=]() { return stack->executeFunctionByHandler(handler, 0); });
 			// async_callback will ba called only once
 			LuaEngine::getInstance()->removeScriptHandler(handler);
 		};
@@ -608,20 +610,7 @@ bool lstg::lua::luaval_to_async_callback(lua_State* L, int lo, std::function<voi
 
 void lstg::lua::ref_type_to_luaval(lua_State* L, Ref* ref, const char* typeID)
 {
-	if (ref)
-	{
-		const auto typeName = typeID ? typeID : typeid(*ref).name();
-		const auto iter = g_luaType.find(reinterpret_cast<uintptr_t>(typeName));
-		auto type = "cc.Ref";
-		if (g_luaType.end() != iter)
-			type = iter->second;
-		toluafix_pushusertype_ccobject(
-			L, (int)ref->_ID, &ref->_luaID, (void*)ref, type);
-	}
-	else
-	{
-		lua_pushnil(L);
-	}
+	::lua::ref_type_to_luaval(L, ref, typeID);
 }
 
 const void* lstg::lua::luaval_to_const_data(lua_State* L, int lo, int lo_size, size_t* outSize)
@@ -740,30 +729,6 @@ int lstg::lua::pushCArray(lua_State* L, lua_Number* arr, uint32_t size)
 	else
 		lua_pop(L, 1);
 	return 0;
-}
-
-// LJ_GC64 is off by default on win64
-#if CC_64BITS && CC_TARGET_PLATFORM != CC_PLATFORM_WIN32
-#define HASH_OFFSET (-3)
-#else
-#define HASH_OFFSET (-2)
-#endif
-
-const char* lstg::lua::checkstring(lua_State* L, int lo, size_t* strlen, uint32_t* hash)
-{
-	const auto ret = luaL_checklstring(L, lo, strlen);
-	// hack into lua
-	if (hash)
-		*hash = reinterpret_cast<const uint32_t*>(ret)[HASH_OFFSET];
-	return ret;
-}
-
-const char* lstg::lua::tostring(lua_State* L, int lo, size_t* strlen, uint32_t* hash)
-{
-	const auto ret = lua_tolstring(L, lo, strlen);
-	if (hash)
-		*hash = reinterpret_cast<const uint32_t*>(ret)[HASH_OFFSET];
-	return ret;
 }
 
 std::string lstg::lua::getClassNameByTypeID(const char* typeID)

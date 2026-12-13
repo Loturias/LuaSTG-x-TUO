@@ -2,27 +2,81 @@
 #include "../LSTG/Global.h"
 #include "../LSTG/LogSystem.h"
 #include "../LSTG/Renderer.h"
+#include "renderer/backend/gfx/DeviceGFX.h"
 
 #if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
 #include "../runtime-src/proj.win32/WindowHelperWin32.h"
+#elif CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
+#include "platform/android/jni/JniHelper.h"
 #endif
 
 using namespace std;
 using namespace lstg;
-using namespace cocos2d;
+using namespace cc;
+
+#if CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
+namespace
+{
+	constexpr const char* androidHostClass = "org/cocos/lib/CocosEngine";
+
+	class WindowHelperAndroid : public WindowHelper
+	{
+	public:
+		Size getSize() override
+		{
+			const auto view = dynamic_cast<RenderViewImpl*>(Director::getInstance()->getRenderView());
+			return view ? view->getNativeSurfaceSize() : Size{};
+		}
+
+
+		float getDpiScale() override
+		{
+			const int dpi = JniHelper::callStaticIntMethod(androidHostClass, "getDPI");
+			return dpi > 0 ? float(dpi) / 160.0f : 1.0f;
+		}
+
+		bool isVisible() override
+		{
+			const auto size = getSize();
+			return size.width > 0 && size.height > 0
+				&& JniHelper::callStaticBooleanMethod(androidHostClass, "isWindowVisible");
+		}
+
+		void setClipboardString(const std::string& s) override
+		{
+			JniHelper::callStaticVoidMethod(androidHostClass, "setClipboardString", s);
+		}
+
+		std::string getClipboardString() override
+		{
+			return JniHelper::callStaticStringMethod(androidHostClass, "getClipboardString");
+		}
+
+		bool supportsOperation(const std::string& operation) override
+		{
+			return operation == "supportsOperation" || operation == "setDesignResolution"
+				|| operation == "getSize"
+				|| operation == "getDpiScale" || operation == "isVisible"
+				|| operation == "setClipboardString" || operation == "getClipboardString";
+		}
+	};
+}
+#endif
 
 WindowHelper* WindowHelper::getInstance()
 {
 #if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
-	auto view = dynamic_cast<GLViewImpl*>(Director::getInstance()->getOpenGLView());
+	auto view = dynamic_cast<RenderViewImpl*>(Director::getInstance()->getRenderView());
 	CC_ASSERT(view);
 	static WindowHelperWin32 instance(
 		view,
 		view->getWin32Window());
 #elif (CC_TARGET_PLATFORM == CC_PLATFORM_MAC)||(CC_TARGET_PLATFORM == CC_PLATFORM_LINUX)
-	auto view = dynamic_cast<GLViewImpl*>(Director::getInstance()->getOpenGLView());
+	auto view = dynamic_cast<RenderViewImpl*>(Director::getInstance()->getRenderView());
 	assert(view);
 	static WindowHelperDesktop instance(view);
+#elif CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
+	static WindowHelperAndroid instance;
 #else
 	static WindowHelper instance;
 #endif
@@ -31,7 +85,7 @@ WindowHelper* WindowHelper::getInstance()
 
 #ifdef CC_PLATFORM_PC
 
-WindowHelperDesktop::WindowHelperDesktop(GLViewImpl* view): view(view)
+WindowHelperDesktop::WindowHelperDesktop(RenderViewImpl* view): view(view)
 {
 	cur_arrow = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
 	cur_ibeam = glfwCreateStandardCursor(GLFW_IBEAM_CURSOR);
@@ -44,6 +98,24 @@ WindowHelperDesktop::WindowHelperDesktop(GLViewImpl* view): view(view)
 WindowHelperDesktop* WindowHelperDesktop::getInstance()
 {
 	return dynamic_cast<WindowHelperDesktop*>(WindowHelper::getInstance());
+}
+
+bool WindowHelperDesktop::supportsOperation(const std::string& operation)
+{
+	return operation == "supportsOperation" || operation == "setDesignResolution"
+		|| operation == "setVsync" || operation == "isVsync" || operation == "operate"
+		|| operation == "setClipboardString" || operation == "getClipboardString"
+		|| operation == "hint" || operation == "resetHint"
+		|| operation == "setTitle" || operation == "getTitle"
+		|| operation == "setPosition" || operation == "getPosition"
+		|| operation == "setVisible" || operation == "isVisible"
+		|| operation == "setCursorVisible" || operation == "isCursorVisible"
+		|| operation == "setSize" || operation == "getSize"
+		|| operation == "setFullscreen" || operation == "isFullscreen"
+		|| operation == "moveToCenter" || operation == "setCustomCursor"
+		|| operation == "setDefaultCursor" || operation == "setStandardCursor"
+		|| operation == "getDpiScale"
+		|| operation == "enumDisplayResolution";
 }
 
 void WindowHelperDesktop::setTitle(const std::string& s)
@@ -119,14 +191,12 @@ bool WindowHelperDesktop::isFullscreen()
 
 void WindowHelperDesktop::setVsync(bool b)
 {
-	if (b == vsync)return;
-	vsync = b;
 	LRR.setVsync(b);
 }
 
 bool WindowHelperDesktop::isVsync()
 {
-	return vsync;
+	return backend::DeviceGFX::getInstance()->getVsync();
 }
 
 void WindowHelperDesktop::setVideoMode(VideoMode v)
@@ -150,12 +220,7 @@ WindowHelperDesktop::VideoMode WindowHelperDesktop::getVideoMode()
 
 void WindowHelperDesktop::moveToCenter()
 {
-	if (isFullscreen())
-		return;
-	int xpos = 0, ypos = 0;
-	glfwGetMonitorPos(view->getMonitor(), &xpos, &ypos);
-	const auto s = (view->getMonitorSize() - getSize()) / 2 + Vec2(xpos, ypos);
-	setPosition(Vec2(s.width, s.height));
+	view->centerWindowOnDisplay();
 }
 
 void WindowHelperDesktop::operate(Operation op)
@@ -212,7 +277,7 @@ void WindowHelperDesktop::setCustomCursor(const std::string& filename, const Vec
 		glfwDestroyCursor(cur_cunstom);
 		cur_cunstom = nullptr;
 	}
-	Image* ccImage = new (std::nothrow) Image();
+	cc::IntrusivePtr ccImage{new (std::nothrow) Image()};
 	if (ccImage && ccImage->initWithImageFile(filename)) {
 		GLFWimage image;
 		image.width = ccImage->getWidth();
@@ -225,7 +290,6 @@ void WindowHelperDesktop::setCustomCursor(const std::string& filename, const Vec
 			curType = CUSTOM;
 		}
 	}
-	CC_SAFE_DELETE(ccImage);
 }
 
 void WindowHelperDesktop::setDefaultCursor()
@@ -258,16 +322,14 @@ float WindowHelperDesktop::getDpiScale()
 	return (xscale + yscale) / 2;
 }
 
-cocos2d::Vec2 WindowHelperDesktop::getDisplayResolution()
+std::vector<cc::Vec2> WindowHelperDesktop::enumDisplayResolution()
 {
-	return view->getMonitorSize();
-}
-
-std::vector<cocos2d::Vec2> WindowHelperDesktop::enumDisplayResolution()
-{
-	std::vector<cocos2d::Vec2> res{};
-	GLFWmonitor* monitor = view->getMonitor();
-	int count;
+	std::vector<cc::Vec2> res{};
+	auto current = view->getCurrentDisplayInfo();
+	GLFWmonitor* monitor = current ? RenderViewImpl::resolveDisplayMonitor(current->id) : nullptr;
+	if (!monitor)
+		return res;
+	int count = 0;
 	const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
 	for (int i = 0; i < count; i++)
 	{
@@ -288,34 +350,6 @@ std::vector<cocos2d::Vec2> WindowHelperDesktop::enumDisplayResolution()
 	return res;
 }
 
-void WindowHelperDesktop::setImeEnabled(bool enabled)
-{
-#if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
-	HWND hwnd = Director::getInstance()->getOpenGLView()->getWin32Window();
-	HIMC hIMC = ImmGetContext(hwnd);
-	if (hIMC)
-	{
-		ImmSetOpenStatus(hIMC, enabled);
-		ImmReleaseContext(hwnd, hIMC);
-	}
-#endif
-}
-
-bool WindowHelperDesktop::isImeEnabled()
-{
-#if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
-	HWND hwnd = Director::getInstance()->getOpenGLView()->getWin32Window();
-	HIMC hIMC = ImmGetContext(hwnd);
-	if (hIMC)
-	{
-		bool b = ImmGetOpenStatus(hIMC);
-		ImmReleaseContext(hwnd, hIMC);
-		return b;
-	}
-#endif
-	return false;
-}
-
 GLFWwindow* WindowHelperDesktop::getWindow()
 {
 	return view->getWindow();
@@ -323,68 +357,32 @@ GLFWwindow* WindowHelperDesktop::getWindow()
 
 #endif // CC_PLATFORM_PC
 
-cocos2d::Map<void*, MonitorHelper*> MonitorHelper::instances;
-
-std::vector<MonitorHelper*> MonitorHelper::getMonitors()
+cc::IntrusivePtr<MonitorHelper> MonitorHelper::getByDisplayId(cc::DisplayId id)
 {
 #ifdef CC_PLATFORM_PC
-	std::vector<MonitorHelper*> ret;
-	int count = 0;
-	const auto arr = glfwGetMonitors(&count);
-	ret.reserve(count);
-	for (int i = 0; i < count; ++i)
-		ret.push_back(MonitorHelperDesktop::getOrCreate(arr[i]));
-	return ret;
-#else
-	return {};
+    if (RenderViewImpl::resolveDisplayMonitor(id))
+        return cc::IntrusivePtr<MonitorHelper>{new MonitorHelperDesktop(id)};
 #endif
-}
-
-MonitorHelper* MonitorHelper::getPrimaryMonitor()
-{
-#ifdef CC_PLATFORM_PC
-	const auto p = glfwGetPrimaryMonitor();
-	return MonitorHelperDesktop::getOrCreate(p);
-#else
-	return nullptr;
-#endif
-}
-
-MonitorHelper* MonitorHelper::getCurrentMonitor()
-{
-#ifdef CC_PLATFORM_PC
-	const auto view = dynamic_cast<GLViewImpl*>(Director::getInstance()->getOpenGLView());
-	const auto p = view->getMonitor();
-	return MonitorHelperDesktop::getOrCreate(p);
-#else
-	return nullptr;
-#endif
+    return nullptr;
 }
 
 #ifdef CC_PLATFORM_PC
+bool MonitorHelperDesktop::isValid() { return RenderViewImpl::resolveDisplayMonitor(id) != nullptr; }
 
-bool MonitorHelperDesktop::isValid()
+cc::Vec2 MonitorHelperDesktop::getPosition()
 {
-	int count = 0;
-	const auto arr = glfwGetMonitors(&count);
-	for (int i = 0; i < count; ++i)
-	{
-		if (arr[i] == handle)
-			return true;
-	}
-	return false;
-}
-
-cocos2d::Vec2 MonitorHelperDesktop::getPosition()
-{
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	int x = 0;
 	int y = 0;
 	glfwGetMonitorPos(handle, &x, &y);
 	return { float(x),float(y) };
 }
 
-cocos2d::Rect MonitorHelperDesktop::getWorkarea()
+cc::Rect MonitorHelperDesktop::getWorkarea()
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	int x = 0;
 	int y = 0;
 	int w = 0;
@@ -393,16 +391,20 @@ cocos2d::Rect MonitorHelperDesktop::getWorkarea()
 	return { float(x),float(y),float(w),float(h) };
 }
 
-cocos2d::Vec2 MonitorHelperDesktop::getPhysicalSize()
+cc::Vec2 MonitorHelperDesktop::getPhysicalSize()
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	int w = 0;
 	int h = 0;
 	glfwGetMonitorPhysicalSize(handle, &w, &h);
 	return { float(w),float(h) };
 }
 
-cocos2d::Vec2 MonitorHelperDesktop::getContentScale()
+cc::Vec2 MonitorHelperDesktop::getContentScale()
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	float x = 0;
 	float y = 0;
 	glfwGetMonitorContentScale(handle, &x, &y);
@@ -411,12 +413,16 @@ cocos2d::Vec2 MonitorHelperDesktop::getContentScale()
 
 std::string MonitorHelperDesktop::getName()
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	const auto s = glfwGetMonitorName(handle);
 	return s ? s : "";
 }
 
 std::vector<MonitorHelper::VideoMode> MonitorHelperDesktop::getVideoModes()
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	std::vector<VideoMode> ret;
 	int count = 0;
 	const auto arr = glfwGetVideoModes(handle, &count);
@@ -430,6 +436,8 @@ std::vector<MonitorHelper::VideoMode> MonitorHelperDesktop::getVideoModes()
 
 MonitorHelper::VideoMode MonitorHelperDesktop::getCurrentVideoMode()
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	const auto v = glfwGetVideoMode(handle);
 	if (!v)
 		return {};
@@ -438,11 +446,15 @@ MonitorHelper::VideoMode MonitorHelperDesktop::getCurrentVideoMode()
 
 void MonitorHelperDesktop::setGamma(float gamma)
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return;
 	glfwSetGamma(handle, gamma);
 }
 
 MonitorHelper::GammaRamp MonitorHelperDesktop::getGammaRamp()
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return {};
 	const auto ramp = glfwGetGammaRamp(handle);
 	if (!ramp)
 		return {};
@@ -455,6 +467,8 @@ MonitorHelper::GammaRamp MonitorHelperDesktop::getGammaRamp()
 
 void MonitorHelperDesktop::setGammaRamp(const GammaRamp& ramp)
 {
+	auto handle = RenderViewImpl::resolveDisplayMonitor(id);
+	if (!handle) return;
 	const auto size = std::min({ ramp[0].size(),ramp[1].size(),ramp[2].size() });
 	const GLFWgammaramp v = {
 		const_cast<unsigned short*>(ramp[0].data()),
@@ -463,23 +477,6 @@ void MonitorHelperDesktop::setGammaRamp(const GammaRamp& ramp)
 		(unsigned int)size
 	};
 	glfwSetGammaRamp(handle, &v);
-}
-
-MonitorHelperDesktop::MonitorHelperDesktop(GLFWmonitor* hdl)
-	: handle(hdl)
-{
-}
-
-MonitorHelperDesktop* MonitorHelperDesktop::getOrCreate(GLFWmonitor* handle)
-{
-	if (!handle)
-		return nullptr;
-	const auto it = instances.find(handle);
-	if (it != instances.end())
-		return (MonitorHelperDesktop*)it->second;
-	const auto instance = new MonitorHelperDesktop(handle);
-	instance->autorelease();
-	return instance;
 }
 
 #endif

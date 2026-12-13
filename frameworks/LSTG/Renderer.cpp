@@ -6,13 +6,8 @@
 #include "LogSystem.h"
 #include "renderer/backend/Backend.h"
 #include <cfloat>
-#if CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
-#include <EGL/egl.h>
-#endif
-#ifdef CC_USE_GFX
 #include "gfx-base/GFXDevice.h"
 #include "renderer/backend/gfx/DeviceGFX.h"
-#endif
 
 //#ifdef CC_PLATFORM_PC
 //#define BATCH_COMMAND
@@ -21,7 +16,7 @@
 
 using namespace std;
 using namespace lstg;
-using namespace cocos2d;
+using namespace cc;
 
 static unsigned short QuadIndices9[9 * 6] = { 0 };
 static unsigned short QuadIndices512[LGOBJ_MAXLASERNODE * 6] = { 0 };
@@ -73,8 +68,8 @@ XRenderer::~XRenderer()
 bool XRenderer::init()
 {
 	auto director = Director::getInstance();
-	const auto glv = director->getOpenGLView();
-	if (!glv)
+	const auto renderView = director->getRenderView();
+	if (!renderView)
 		return false;
 	auto p = getInstance();
 	p->pRenderer = director->getRenderer();
@@ -84,12 +79,9 @@ bool XRenderer::init()
 
 	// cocos objects
 	p->drawNode = DrawNode::create();
-	p->drawNode->retain();
 	p->movingCamera = Camera::create();
-	p->movingCamera->retain();
 	p->tempRenderTexture = nullptr;//note: init in PostEffectCapture
 	p->clearRect = Sprite::createWithTexture(nullptr, Rect(0, 0, 2, 2));
-	p->clearRect->retain();
 	p->clearRectQuad = p->clearRect->getQuad();
 	p->clearRectQuad.bl.vertices.set(0, 0, 1024.f);
 	p->clearRectQuad.br.vertices.set(1, 0, 1024.f);
@@ -97,7 +89,7 @@ bool XRenderer::init()
 	p->clearRectQuad.tr.vertices.set(1, 1, 1024.f);
 	Mat4::createOrthographicOffCenter(0, 1, 0, 1, -1024.f, 1024.f, &p->clearRectProj);
 
-	auto rm = new RenderMode();
+	cc::IntrusivePtr rm{new RenderMode()};
 	rm->init(":RendererClearRect:", backend::BlendOperation::ADD,
 		backend::BlendFactor::ONE, backend::BlendFactor::ZERO,
 		p->clearRect->getProgramState()->getProgram());
@@ -105,7 +97,7 @@ bool XRenderer::init()
 	rm->desc.destinationRGBBlendFactor = backend::BlendFactor::ZERO;
 	rm->desc.sourceAlphaBlendFactor = backend::BlendFactor::ONE;
 	rm->desc.destinationAlphaBlendFactor = backend::BlendFactor::ZERO;
-	p->clearRectRenderMode = rm;
+	p->clearRectRenderMode = rm.detach();
 
 	const auto program = backend::ProgramCache::getInstance()->getBuiltinProgram(
 		backend::ProgramType::POSITION_TEXTURE_COLOR);
@@ -119,8 +111,6 @@ bool XRenderer::init()
 	director->setProjection(Director::Projection::_2D);
 	director->setDisplayStats(false);
 
-	p->commandBuffer = p->pRenderer->getCommandBuffer();
-
 	return true;
 }
 
@@ -128,12 +118,12 @@ bool XRenderer::end()
 {
 	//CC_SAFE_DELETE(getInstance()->currentRoot);//note: do not delete
 	//CC_SAFE_DELETE(getInstance()->movingNode);
-	CC_SAFE_DELETE(getInstance()->drawNode);
-	CC_SAFE_DELETE(getInstance()->movingCamera);
-	CC_SAFE_DELETE(getInstance()->clearRectRenderMode);
+	getInstance()->drawNode.reset();
+	getInstance()->movingCamera.reset();
+	CC_SAFE_RELEASE_NULL(getInstance()->clearRectRenderMode);
 	CC_SAFE_RELEASE_NULL(getInstance()->tempRenderTexture);
-	CC_SAFE_RELEASE_NULL(getInstance()->clearRect);
-	CC_SAFE_RELEASE_NULL(getInstance()->commandBuffer);
+	getInstance()->clearRect.reset();
+	getInstance()->frameBuffer.reset();
 	LMP.clear();
 	RenderMode::modeMap.clear();
 	RenderMode::modeVector.clear();
@@ -145,11 +135,9 @@ bool XRenderer::end()
 
 bool XRenderer::isRenderTargetFlipped()
 {
-#if defined(CC_USE_GFX)
 	const auto api = cc::gfx::Device::getInstance()->getGfxAPI();
 	if (api == cc::gfx::API::VULKAN || api == cc::gfx::API::METAL)
 		return true;
-#endif
 	return false;
 }
 
@@ -181,29 +169,12 @@ void XRenderer::setAALevel(int lv)noexcept
 
 void XRenderer::setVsync(bool v)noexcept
 {
-	if (v == optVsync)
-		return;
-	optVsync = v;
-#if defined(CC_USE_GFX)
-	const auto device = backend::DeviceGFX::getInstance();
-	backend::DeviceGFX::setSwapchainInfo(
-		device->getWindowHandle(), v, device->getWidth(), device->getHeight());
-#else
-#if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
-	// glfwSwapInterval usually not work on windows
-	glfwSwapInterval(v ? 1 : 0);
-	// NOTE: usually cannot turn on again after turn off
-	typedef BOOL(WINAPI *PFNWGLSWAPINTERVALEXTPROC)(int interval);
-	const auto wglSwapIntervalEXT = (PFNWGLSWAPINTERVALEXTPROC)wglGetProcAddress("wglSwapIntervalEXT");
-	if (wglSwapIntervalEXT)
-		wglSwapIntervalEXT(v ? 1 : 0);
-#elif CC_TARGET_PLATFORM == CC_PLATFORM_MAC
-	glfwSwapInterval(v ? 1 : 0);
-#elif CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
-	const auto eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-	eglSwapInterval(eglDisplay, v ? 1 : 0);
-#endif
-#endif
+	backend::DeviceGFX::setVsync(v);
+}
+
+bool XRenderer::isVsync() const noexcept
+{
+	return backend::DeviceGFX::getInstance()->getVsync();
 }
 
 void XRenderer::setOffscreen(bool b) noexcept
@@ -267,7 +238,7 @@ bool XRenderer::beginScene()noexcept
 	labelPool.restore();
 	renderTargetUsed.clear();
 
-	// Store glViewport, ProjectionMatrix; Load currentProjection
+	// Store the viewport and projection matrix, then load the current projection.
 	const auto f = [=]() {
 		storeViewport = pRenderer->getViewport();
 		storeProjection = Director::getInstance()->getMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION);
@@ -309,7 +280,6 @@ bool XRenderer::endScene()noexcept
 	// restore Viewport, ProjectionMatrix
 	const auto f = [=]() {
 		pRenderer->setViewPort(storeViewport.x, storeViewport.y, storeViewport.w, storeViewport.h);
-		//commandBuffer->setViewport(storeViewport.x, storeViewport.y, storeViewport.w, storeViewport.h);
 		Director::getInstance()->loadMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION, storeProjection);
 	};
 	pushCallbackCommand(f);
@@ -344,19 +314,6 @@ void XRenderer::renderClear(const Color4F& c)noexcept
 	}
 	else
 	{
-#if !defined(CC_USE_METAL) && !defined(CC_USE_GFX)
-		// note: will clear all if not set scissor
-		const auto vp = currentVP;
-		pushCallbackCommand([=]()
-		{
-			commandBuffer->setScissorRect(true, (float)vp.x, (float)vp.y, (float)vp.w, (float)vp.h);
-		});
-		pRenderer->clear(ClearFlag::ALL, c, 1.f, 0, 0.f);
-		pushCallbackCommand([=]()
-		{
-			commandBuffer->setScissorRect(false, 0, 0, 0, 0);
-		});
-#else
 		const auto projBak = currentProjection;
 		setProjection(clearRectProj);
 
@@ -370,7 +327,6 @@ void XRenderer::renderClear(const Color4F& c)noexcept
 		renderTexture(clearRect->getTexture(), &clearRectQuad);
 
 		setProjection(projBak);
-#endif
 	}
 }
 
@@ -382,7 +338,6 @@ bool XRenderer::setViewport(int left, int right, int bottom, int top)noexcept
 	const unsigned int h = std::max(bottom, top) - y;
 	pushCallbackCommand([=]() {
 		pRenderer->setViewPort(x, y, w, h);
-		//commandBuffer->setViewport(x, y, w, h);
 	});
 	currentVP.x = x;
 	currentVP.y = y;
@@ -616,9 +571,10 @@ bool XRenderer::renderText(ResFont* p, const std::string& str,
 
 	// use temprary label
 	auto label = labelPool.getWithResFont(p, str);
+	if (!label)
+		return false;
 	const auto ha = p->getHAlign();
 	const auto va = p->getVAlign();
-	label->setString(str);
 	label->setAnchorPoint(AlignmentToAnchorPoint(ha, va));
 	label->setAlignment(p->getHAlign(), p->getVAlign());
 	//label->setOverflow(bWordBreak ? Label::Overflow::RESIZE_HEIGHT : Label::Overflow::NONE);
@@ -628,17 +584,7 @@ bool XRenderer::renderText(ResFont* p, const std::string& str,
 	label->setPosition(x, y);
 	const auto func = currentRenderMode->getBlendFunc();
 	label->setBlendFunc(func);
-	if (p->getLabelType() == ResFont::LabelType::TTF)
-	{
-		// for TTF
-		for (int i = 0; i < label->getStringLength(); ++i)
-		{
-			auto sp = label->getLetter(i);
-			if (sp)
-				sp->setBlendFunc(func);
-		}
-	}
-	else
+	if (p->getLabelType() != ResFont::LabelType::TTF)
 	{
 		//label->setBlendColor(p->GetBlendColor());//TODO: check
 		label->setOpacity(p->getColor().a);
@@ -825,7 +771,7 @@ bool XRenderer::postEffect(ResRenderTarget* p, ResFX* shader, RenderMode* blend)
 		return false;
 	}
 
-	const auto screenSize = Director::getInstance()->getOpenGLView()->getDesignResolutionSize();
+	const auto screenSize = Director::getInstance()->getRenderView()->getDesignResolutionSize();
 	shader->setScreenSize(Vec2(screenSize.width, screenSize.height));
 	shader->setViewport(currentVP);
 
@@ -877,7 +823,7 @@ void XRenderer::setProgramStateDirty()
 
 /******************************************************************************/
 
-void XRenderer::setCommand(cocos2d::RenderCommand* cmd, cocos2d::Texture2D* t)
+void XRenderer::setCommand(cc::RenderCommand* cmd, cc::Texture2D* t)
 {
 	CC_ASSERT(cmd && t);
 	if (!currentProgramState || currentTexture != t)
@@ -921,6 +867,9 @@ void XRenderer::addCommand(RenderCommand* cmd)
 void XRenderer::addXTCommand(XTrianglesCommand* cmd)
 {
 	CCASSERT(bRenderStarted, "not in render!");
+	// Empty geometry must not reach batching or a zero-byte GPU buffer update.
+	if (cmd->getVertexCount() == 0 || cmd->getIndexCount() == 0)
+		return;
 #ifdef BATCH_COMMAND
 	if (triToDraw.empty() || triToDraw.back()->getMaterialID() == cmd->getMaterialID())
 	{
@@ -1068,8 +1017,8 @@ void XRenderer::frameBufferStart()
 {
 	if (!bUseFrameBuffer)
 		return;
-	const auto glv = Director::getInstance()->getOpenGLView();
-	const auto& dsize = glv->getDesignResolutionSize();
+	const auto renderView = Director::getInstance()->getRenderView();
+	const auto& dsize = renderView->getDesignResolutionSize();
 	const auto dh = int(dsize.height);
 	const auto dw = int(dsize.width);
 
@@ -1079,7 +1028,7 @@ void XRenderer::frameBufferStart()
 		const auto fh = int(_lastFBSize.height);
 		if (fw != dw || fh != dh)
 		{
-			CC_SAFE_DELETE(frameBuffer);
+			frameBuffer.reset();
 		}
 	}
 	if (!frameBuffer)
@@ -1096,7 +1045,6 @@ void XRenderer::frameBufferStart()
 		}
 		else
 		{
-			frameBuffer->retain();
 			frameBuffer->setKeepMatrix(true);
 			LINFO("create frame buffer, size: (%d, %d)", dw, dh);
 		}
@@ -1123,27 +1071,39 @@ void XRenderer::frameBufferEnd()
 	flushTriangles();
 	frameBuffer->setGlobalZOrder(std::numeric_limits<float>::max());
 	frameBuffer->end();
-	auto size = Director::getInstance()->getOpenGLView()->getFrameSize();
-	if (size.width != _lastFrameSize.width || size.height != _lastFrameSize.height)
+	const auto view = Director::getInstance()->getRenderView();
+	const auto fsize = view->getFrameSize();
+	if (fsize.width != _lastFrameSize.width || fsize.height != _lastFrameSize.height)
 	{
-		_lastFrameSize = size;
-		Mat4::createOrthographicOffCenter(0, size.width, 0, size.height, -1024.f, 1024.f, &_FBProjection);
+		_lastFrameSize = fsize;
+		Mat4::createOrthographicOffCenter(0, fsize.width, 0, fsize.height, -1024.f, 1024.f, &_FBProjection);
 	}
-	pushCallbackCommand([=]()
+	auto viewport = Camera::getDefaultViewport();
+	auto projection = _FBProjection;
+	float scale = 1.f;
+#ifdef CC_PLATFORM_PC
+	// The camera viewport is already fitted to the drawable in pixels.
+	const auto size = frameBuffer->getSprite()->getContentSize();
+	Mat4::createOrthographicOffCenter(0, size.width, 0, size.height, -1024.f, 1024.f, &projection);
+#else
+	viewport.x /= view->getScaleX();
+	viewport.y /= view->getScaleY();
+	viewport.w = fsize.width;
+	viewport.h = fsize.height;
+	const auto textureSize = frameBuffer->getSprite()->getTexture()->getContentSizeInPixels();
+	scale = min(fsize.width / textureSize.width, fsize.height / textureSize.height);
+#endif
+	pushCallbackCommand([this, viewport, projection]()
 	{
-		pRenderer->setViewPort(0, 0, size.width, size.height);
-		Director::getInstance()->loadMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION, _FBProjection);
+		pRenderer->setViewPort(viewport.x, viewport.y, viewport.w, viewport.h);
+		Director::getInstance()->loadMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION, projection);
 	});
 
 	if (!bOffscreen)
-	{
-		const auto tsize = frameBuffer->getSprite()->getTexture()->getContentSizeInPixels();
-		const auto scale = min(size.width / tsize.width, size.height / tsize.height);
-		renderFrameBuffer(scale);
-	}
+		renderFrameBuffer(scale, projection);
 }
 
-void XRenderer::renderFrameBuffer(float scale, bool copy)
+void XRenderer::renderFrameBuffer(float scale, const Mat4& projection, bool copy)
 {
 	if (!frameBuffer)
 		return;
@@ -1176,11 +1136,11 @@ void XRenderer::renderFrameBuffer(float scale, bool copy)
 	state->setTexture(state->getUniformLocation(backend::TEXTURE),
 		0, tex->getBackendTexture());
 	state->setUniform(state->getUniformLocation(backend::MVP_MATRIX),
-		_FBProjection.m, sizeof(_FBProjection.m));
+		projection.m, sizeof(projection.m));
 	addCommand(cmd);
 }
 
-RenderTexture* XRenderer::copyFrameBuffer(bool transparent)
+cc::IntrusivePtr<cc::RenderTexture> XRenderer::copyFrameBuffer(bool transparent)
 {
 	if (!frameBuffer)
 		return nullptr;
@@ -1190,13 +1150,12 @@ RenderTexture* XRenderer::copyFrameBuffer(bool transparent)
 		backend::PixelFormat::RGBA8888,
 		backend::PixelFormat::D24S8,
 		false);
-	tmpRT->retain();
 	tmpRT->beginWithClear(0, 0, 0, transparent ? 0 : 1);
-	renderFrameBuffer(1.f, true);
+	renderFrameBuffer(1.f, _FBProjection, true);
 	tmpRT->end();
-	pushCallbackCommand([=]()
+	pushCallbackCommand([tmpRT]() mutable
 	{
-		tmpRT->release();
+		tmpRT.reset();
 	});
 	return tmpRT;
 }

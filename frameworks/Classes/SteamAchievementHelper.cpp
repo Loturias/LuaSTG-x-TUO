@@ -34,11 +34,11 @@ lstg::SteamAchievementHelper::~SteamAchievementHelper()
 }
 
 /// @brief 从Steam客户端拉取成就信息与状态
-/// @return 
+/// @return
 std::vector<SteamAchievementStatus> lstg::SteamAchievementHelper::getSteamAchievementList()
 {
 	auto res = std::vector<SteamAchievementStatus>();
-	
+
 	for (auto ach_name : AchievementList)
 	{
 		bool status = false;
@@ -63,7 +63,7 @@ void lstg::SteamAchievementHelper::unlockAchievement(std::string ach_name)
 		CC_LOG_INFO("[Steam] Achievement %s already unlock.Do nothing.",ach_name.c_str());
 		return;
 	}
-	
+
 	if (SteamUserStats()->SetAchievement(ach_name.c_str()))
 	{
 		SubmitChangeAsync();
@@ -82,7 +82,7 @@ void lstg::SteamAchievementHelper::resetAchievement(std::string ach_name)
 bool lstg::SteamAchievementHelper::getAchievementStatus(std::string ach_name)
 {
 	bool status = false;
-	
+
 	if (SteamUserStats()->GetAchievement(ach_name.c_str(), &status))
 	{
 		return status;

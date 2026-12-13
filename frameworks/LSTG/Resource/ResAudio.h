@@ -1,8 +1,8 @@
 ﻿#pragma once
 #include "ResBase.h"
-#include "../Audio/AudioSource.h"
-#include "../Classes/XBuffer.h"
-#include "../Classes/XStream.h"
+#include "../ResourceFileCache.h"
+#include "cocos/audio/AudioSource.h"
+#include "io/core/Stream.h"
 
 namespace lstg
 {
@@ -13,8 +13,8 @@ namespace lstg
 		// note: decoderBufferSize should >= bufferCopySize
 		static constexpr size_t bufferCopySize = 4096;
 		static constexpr size_t decoderBufferSize = 4096;
-		cocos2d::RefPtr<audio::Source> source;
-		cocos2d::RefPtr<StreamMemory> stream;
+		cc::IntrusivePtr<cc::AudioSource> source;
+		cc::io::StreamPtr stream;
 		std::string path;
 		std::array<uint8_t, bufferCopySize> bufferCopy;
 		std::array<float, bufferCopySize / 8> wavValue;
@@ -36,8 +36,8 @@ namespace lstg
 
 		bool isStopped();
 
-		audio::Source* getSource() const { return source; }
-		StreamMemory* getStream() const { return stream; }
+		cc::AudioSource* getSource() const { return source; }
+		const cc::io::StreamPtr& getStream() const { return stream; }
 		const std::string& getPath() const override { return path; }
 
 		size_t getFFTSize() const;
@@ -51,7 +51,7 @@ namespace lstg
 		bool checkFFT();
 		bool doFFT();
 
-		bool init(StreamMemory* stream_);
+		bool init(FileBytes bytes);
 		ResAudio(const std::string& name, ResourceType type, const std::string& _path);
 	public:
 		~ResAudio() override;
@@ -60,21 +60,20 @@ namespace lstg
 	class ResSound :
 		public ResAudio
 	{
-		bool initWithBuffer(Buffer* data);
 		ResSound(const std::string& name, const std::string& path);
 		~ResSound() override;
 	public:
-		static ResSound* create(const std::string& name, const std::string& path);
+		static cc::IntrusivePtr<ResSound> create(const std::string& name, const std::string& path);
 	};
 	// background music
 	class ResMusic :
 		public ResAudio
 	{
-		bool initWithBuffer(Buffer* data, double loopA, double loopB);
+		bool initWithSnapshot(FileBytes bytes, double loopA, double loopB);
 		ResMusic(const std::string& name, const std::string& path);
 		~ResMusic() override;
 	public:
-		static ResMusic* create(const std::string& name, const std::string& path,
+		static cc::IntrusivePtr<ResMusic> create(const std::string& name, const std::string& path,
 			double loopStart, double loopEnd);
 	};
 }

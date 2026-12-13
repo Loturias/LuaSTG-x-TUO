@@ -17,11 +17,11 @@ LuaSTG-x-TUO 是 Fork 自 LuaSTG-x 的游戏引擎。
 | `frameworks/LuaBindings/lua_<模块>_auto.cpp` / `.hpp` | 包装 C++ 调用、注册 Lua 名称；头文件汇总模块注册入口 |
 | `frameworks/LuaBindings/LuaBindings.cpp` | 包含绑定头文件，以 `LUA_REGISTER_MODULE` 将模块加入注册表；也有手写补充绑定 |
 | `frameworks/LuaBindings/LuaBindings.h` | 引入转换设施，并声明项目专用转换，如 `RenderMode` |
-| `frameworks/LuaBindings/lua_conversion/lua_conversion.hpp` | 调用与注册宏、Cocos 对象和结构体转换 |
-| `frameworks/LuaBindings/lua_conversion/lua_conversion_tolua.hpp` | 基础类型、STL 容器、函数调用和回调转换 |
+| `frameworks/cocos-x/cocos/scripting/lua-bindings/manual/lua_conversion/lua_conversion.hpp` | 调用与注册宏、Cocos 对象和结构体转换 |
+| `frameworks/cocos-x/cocos/scripting/lua-bindings/manual/lua_conversion/lua_conversion_tolua.hpp` | 基础类型、STL 容器、函数调用和回调转换 |
 | `frameworks/Classes/XLuaModuleRegistry.h` / `.cpp` | 保存注册函数，启动时执行并检查 Lua 栈高度 |
 | `frameworks/LSTG/AppFrame.cpp` | 初始化 Lua 后调用 `registerModules`、`registerFunctions` |
-| `CMakeSources.cmake` | 显式列出绑定及实现的头文件、源文件与包含目录 |
+| `cmake/Sources.cmake` | 显式列出绑定及实现的头文件、源文件与包含目录 |
 
 典型注册链：`LuaBindings.cpp` 中的 `LUA_REGISTER_MODULE(x_SteamHelper, luaReg_SteamHelper)` → 头文件中的 `luaReg_SteamHelper` → `.cpp` 中的 `luaReg_SteamHelper_lstgSteamHelper` → Lua 的 `lstg.SteamHelper`。
 
@@ -55,9 +55,11 @@ LuaSTG-x-TUO 是 Fork 自 LuaSTG-x 的游戏引擎。
 
 跨类聚合必须显式适配实际接收者。例如包装配置类的成员函数时，可用 lambda 内部调用 `SteamConfigHelper::getInstance()->...`，同时保留 Lua 的统一入口及调用约定；不要将成就单例当成配置类实例传入。
 
+`cmake/Options.cmake` 声明 `LSTGX_USE_STEAM`，`cmake/Sources.cmake` 选择 Windows x64 源码，`cmake/Modules.cmake` 链接 `ext_steam` 并启用 `LSTGX_ENABLE_STEAM`。
+
 ## 后续修改的工作顺序
 
 1. 先确认 Lua 名称、冒号/点号调用方式、参数及返回值，再核对 C++ 声明、实现、对象所有权和必要的 SDK 初始化条件。
-2. 在相应 `.cpp` 增加包装及 `LUA_METHOD`；新增模块时同步 `.hpp` 注册入口、`LuaBindings.cpp` 和 `CMakeSources.cmake`。已有模块新增方法通常无需新增模块注册。
+2. 在相应 `.cpp` 增加包装及 `LUA_METHOD`；新增模块时同步 `.hpp` 注册入口、`LuaBindings.cpp` 和 `cmake/Sources.cmake`。已有模块新增方法通常无需新增模块注册。
 3. 核对宏的参数数目、错误信息、转换特化、栈平衡、生命周期；Steam 跨类调用额外核对实际接收者。
 4. 代码变更后进行对应构建及 Lua 调用验证，覆盖正常参数、错误参数、返回值形状与精度；涉及 Steam 时检查 SDK 可用和不可用情形。构建配置有 `LSTGX_USE_STEAM`，但不能仅凭该选项推定所有绑定已正确受条件保护。

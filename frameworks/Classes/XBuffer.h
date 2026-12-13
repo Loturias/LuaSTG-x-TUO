@@ -1,9 +1,9 @@
 ﻿#pragma once
-#include "cocos2d.h"
+#include "cocos.h"
 
 namespace lstg
 {
-	class Buffer : public cocos2d::Ref
+	class Buffer : public cc::Ref
 	{
 		Buffer();
 		~Buffer() override;
@@ -15,9 +15,9 @@ namespace lstg
 	public:
 		using value_type = uint8_t;
 
-		static Buffer* create(size_t size = 0);
-		static Buffer* createFromString(const std::string& s);
-		Buffer* clone() const;
+		static cc::IntrusivePtr<Buffer> create(size_t size = 0);
+		static cc::IntrusivePtr<Buffer> createFromString(const std::string& s);
+		cc::IntrusivePtr<Buffer> clone() const;
 
 		void setWritable(bool b);
 		void setAppendable(bool b);
@@ -73,13 +73,12 @@ namespace lstg
 	class BufferStreamBuf : public std::streambuf
 	{
 		using traits = std::char_traits<char>;
-		void init(Buffer* buffer);
 	public:
 		BufferStreamBuf();
 		explicit BufferStreamBuf(size_t reserve);
-		explicit BufferStreamBuf(Buffer* buffer);
+		explicit BufferStreamBuf(cc::IntrusivePtr<Buffer> buffer);
 		~BufferStreamBuf() noexcept override;
-		Buffer* buffer() const { return buf; }
+		Buffer* buffer() const { return buf.get(); }
 	protected:
 		int_type overflow(int_type ch) override;
 		//int_type pbackfail(int_type) override;
@@ -98,6 +97,6 @@ namespace lstg
 		void gupdate(std::streamsize offset);
 		ptrdiff_t poff() const;
 		ptrdiff_t goff() const;
-		cocos2d::RefPtr<Buffer> buf;
+		cc::IntrusivePtr<Buffer> buf;
 	};
 }

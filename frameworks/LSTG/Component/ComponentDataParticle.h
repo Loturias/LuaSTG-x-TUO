@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include "ComponentData.h"
-#include "cocos2d.h"
+#include "cocos.h"
 #include "Resource/ResParticle.h"
 
 namespace lstg
@@ -11,7 +11,7 @@ namespace lstg
 	public:
 		ComponentDataParticle();
 		~ComponentDataParticle();
-		static ComponentDataParticle* create(ResParticle* res);
+		static cc::IntrusivePtr<ComponentDataParticle> create(ResParticle* res);
 		ResParticle::ParticlePool* pool;
 	};
 }

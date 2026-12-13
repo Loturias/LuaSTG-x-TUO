@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include "ComponentData.h"
-#include "cocos2d.h"
+#include "cocos.h"
 #include "Resource/ResTexture.h"
 
 namespace lstg
@@ -10,8 +10,8 @@ namespace lstg
 		ComponentDataVertex();
 	public:
 		~ComponentDataVertex();
-		cocos2d::TrianglesCommand::Triangles tri;
-		static ComponentDataVertex* create(ResTexture* res);
+		cc::TrianglesCommand::Triangles tri;
+		static cc::IntrusivePtr<ComponentDataVertex> create(ResTexture* res);
 	protected:
 		bool init(ResTexture* res);
 	};

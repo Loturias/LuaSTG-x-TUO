@@ -6,7 +6,7 @@
 
 using namespace std;
 using namespace lstg;
-using namespace cocos2d;
+using namespace cc;
 
 bool ResRenderTarget::isNeedBlendFix() const
 {
@@ -42,14 +42,14 @@ Texture2D* ResRenderTarget::getTexture()
 	return nullptr;
 }
 
-Texture2D* ResRenderTarget::copyTexture(bool flip)
+cc::IntrusivePtr<Texture2D> ResRenderTarget::copyTexture(bool flip)
 {
 	if (!checkTarget())
 		return nullptr;
-	auto tex = new Texture2D();
-	tex->autorelease();
-	Image* img = nullptr;
-	target->newImage([&](Image* i) { img = i; }, flip);
+	cc::IntrusivePtr tex{new Texture2D()};
+
+	cc::IntrusivePtr<Image> img;
+	target->newImage([&](cc::IntrusivePtr<Image> i) { img = std::move(i); }, flip);
 	if (img)
 	{
 		tex->initWithImage(img, backend::PixelFormat::RGBA8888);
@@ -60,7 +60,7 @@ Texture2D* ResRenderTarget::copyTexture(bool flip)
 
 bool ResRenderTarget::checkTarget()
 {
-	const auto size = Director::getInstance()->getOpenGLView()->getDesignResolutionSize();
+	const auto size = Director::getInstance()->getRenderView()->getDesignResolutionSize();
 	const auto w = int(size.width);
 	const auto h = int(size.height);
 	if (w*h == 0)
@@ -152,8 +152,8 @@ size_t ResRenderTarget::getMemorySize()
 	return total;
 }
 
-ResRenderTarget::ResRenderTarget(const std::string& name, RenderTexture* tex, bool autoResize_)
-	:Resource(ResourceType::RenderTarget, name), target(tex), autoResize(autoResize_)
+ResRenderTarget::ResRenderTarget(const std::string& name, cc::IntrusivePtr<RenderTexture> tex, bool autoResize_)
+	:Resource(ResourceType::RenderTarget, name), target(std::move(tex)), autoResize(autoResize_)
 {
 	clearColor = Color4B(0, 0, 0, 0);
 }
@@ -162,7 +162,8 @@ ResRenderTarget::~ResRenderTarget()
 {
 }
 
-ResRenderTarget* ResRenderTarget::create(const std::string& name)
+cc::IntrusivePtr<ResRenderTarget> ResRenderTarget::create(const std::string& name)
 {
-	return new (nothrow) ResRenderTarget(name, nullptr, true);
+	cc::IntrusivePtr owner{new (nothrow) ResRenderTarget(name, nullptr, true)};
+	return Resource::finishConstruction(std::move(owner));
 }

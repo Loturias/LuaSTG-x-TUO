@@ -4,14 +4,12 @@
 #include "LogSystem.h"
 #include "../Classes/MemPoolManager.h"
 #include "Renderer.h"
-#ifdef CC_USE_GFX
 #include "renderer/backend/gfx/ProgramGFX.h"
-#endif
 #include <cstring>
 
 using namespace std;
 using namespace lstg;
-using namespace cocos2d;
+using namespace cc;
 using backend::ProgramState;
 using backend::ShaderStage;
 using backend::BlendFactor;
@@ -42,56 +40,46 @@ static void SetDefaultVertexLayout(Program* program, VertexLayout* v)
 	v->setStride(sizeof(V3F_C4B_T2F));
 }
 
-RenderMode::RenderMode()
-{
-}
+RenderMode::RenderMode() = default;
 
-RenderMode::~RenderMode()
-{
-	//if(pool)
-	//	LMP.removeProgramStatePool(_program);
-	CC_SAFE_RELEASE(_program);
-	CC_SAFE_RELEASE(defaultState);
-}
+RenderMode::~RenderMode() = default;
 
 RenderMode* RenderMode::getDefault()
 {
 	if (!RenderModeDefault)
-		RenderModeDefault = new RenderMode();
+		RenderModeDefault = cc::IntrusivePtr{new RenderMode()}.detach();
 	CC_ASSERT(RenderModeDefault);
 	return RenderModeDefault;
 }
 
 void RenderMode::destructDefault()
 {
-	delete RenderModeDefault;
-	RenderModeDefault = nullptr;
+	CC_SAFE_RELEASE_NULL(RenderModeDefault);
 }
 
-RenderMode* RenderMode::create(const std::string& name,
+cc::IntrusivePtr<RenderMode> RenderMode::create(const std::string& name,
 	backend::BlendOperation blendOp,
 	backend::BlendFactor blendFactorSrc,
 	backend::BlendFactor blendFactorDst,
-	Program* program)
+	cc::IntrusivePtr<Program> program)
 {
-	auto ret = new (std::nothrow) RenderMode();
-	if (ret&&ret->init(name, blendOp, blendFactorSrc, blendFactorDst, program))
+	cc::IntrusivePtr ret{new (std::nothrow) RenderMode()};
+	if (ret&&ret->init(name, blendOp, blendFactorSrc, blendFactorDst, std::move(program)))
 	{
-		ret->autorelease();
-		addMode(ret);
+
+		addMode(ret.get());
 		return ret;
 	}
-	CC_SAFE_DELETE(ret);
 	return nullptr;
 }
 
-RenderMode* RenderMode::create(const std::string& name, Program* program)
+cc::IntrusivePtr<RenderMode> RenderMode::create(const std::string& name, cc::IntrusivePtr<Program> program)
 {
 	return create(name,
 		backend::BlendOperation::ADD,
 		backend::BlendFactor::SRC_ALPHA,
 		backend::BlendFactor::ONE_MINUS_SRC_ALPHA,
-		program);
+		std::move(program));
 }
 
 BlendFunc RenderMode::getBlendFunc() const
@@ -99,7 +87,7 @@ BlendFunc RenderMode::getBlendFunc() const
 	return { desc.sourceRGBBlendFactor, desc.destinationRGBBlendFactor };
 }
 
-void RenderMode::setProgram(Program* program)
+void RenderMode::setProgram(cc::IntrusivePtr<Program> program)
 {
 	if (!program || program == _program)
 		return;
@@ -110,9 +98,7 @@ void RenderMode::setProgram(Program* program)
 		//LMP.removeProgramStatePool(_program);
 		pool = LMP.getProgramStatePool(program);
 	}
-	CC_SAFE_RELEASE(_program);
-	_program = program;
-	CC_SAFE_RETAIN(_program);
+	_program = std::move(program);
 
 	if (_program->getVertexLayout()->getAttributes().empty())
 	{
@@ -120,9 +106,7 @@ void RenderMode::setProgram(Program* program)
 		SetDefaultVertexLayout(_program, _program->getVertexLayout());
 	}
 
-	CC_SAFE_RELEASE(defaultState);
-	defaultState = new backend::ProgramState(_program);
-	setVertexLayout(defaultState);
+	defaultState = cc::IntrusivePtr{new backend::ProgramState(_program.get())};
 	defaultState->getFragmentUniformBuffer(&fragUniformBuffer, fragUniformBufferSize);
 	defaultState->getVertexUniformBuffer(&vertUniformBuffer, vertUniformBufferSize);
 
@@ -151,11 +135,10 @@ ProgramState* RenderMode::getDefaultProgramState() const
 	return defaultState;
 }
 
-ProgramState* RenderMode::newProgramState()
+cc::IntrusivePtr<ProgramState> RenderMode::newProgramState()
 {
-	const auto ret = new ProgramState(_program);
-	setVertexLayout(ret);
-	syncUniform(ret);
+	cc::IntrusivePtr ret{new ProgramState(_program)};
+	syncUniform(ret.get());
 	return ret;
 }
 
@@ -219,7 +202,7 @@ std::string RenderMode::getUniformBuffer() const
 	return f + v;
 }
 
-RenderMode* RenderMode::clone(const std::string& newName)
+cc::IntrusivePtr<RenderMode> RenderMode::clone(const std::string& newName)
 {
 	if (newName == _name)
 		return this;
@@ -233,7 +216,7 @@ RenderMode* RenderMode::clone(const std::string& newName)
 }
 
 bool RenderMode::init(const std::string& name, backend::BlendOperation equation,
-                      BlendFactor funcSrc, BlendFactor funcDst, Program* program)
+                      BlendFactor funcSrc, BlendFactor funcDst, cc::IntrusivePtr<Program> program)
 {
 	if (!program)return false;
 	if (!util::CheckBlendOperation(equation))return false;
@@ -251,10 +234,7 @@ bool RenderMode::init(const std::string& name, backend::BlendOperation equation,
 	desc.sourceAlphaBlendFactor = backend::BlendFactor::ONE;
 	desc.destinationAlphaBlendFactor = backend::BlendFactor::ONE_MINUS_SRC_ALPHA;
 
-#ifndef CC_USE_GFX
-	SetDefaultVertexLayout(program, &defaultLayout);
-#endif // !CC_USE_GFX
-	setProgram(program);
+	setProgram(std::move(program));
 	return true;
 }
 
@@ -263,18 +243,8 @@ backend::ProgramState* RenderMode::tempraryProgramState()
 	if(!pool)
 		pool = LMP.getProgramStatePool(_program);
 	const auto ret = ((ProgramStatePool*)pool.get())->get();
-	setVertexLayout(ret);
 	syncUniform(ret);
 	return ret;
-}
-
-void RenderMode::setVertexLayout(ProgramState* state) const
-{
-	CC_ASSERT(state);
-#ifndef CC_USE_GFX
-	// VertexLayout is copyable
-	*state->getVertexLayout() = defaultLayout;
-#endif // !CC_USE_GFX
 }
 
 void RenderMode::syncUniform(ProgramState* state)
@@ -292,22 +262,6 @@ void RenderMode::syncUniform(ProgramState* state)
 	if (vBuffer)
 		std::memcpy(vBuffer, vertUniformBuffer, vertUniformBufferSize);
 
-#ifndef CC_USE_GFX
-	for (auto&& it : defaultState->getVertexTextureInfos())
-	{
-		UniformLocation loc;
-		loc.shaderStage = ShaderStage::VERTEX;
-		loc.location[0] = it.first;
-		state->setTextureArray(loc, it.second.slot, it.second.textures);
-	}
-	for (auto&& it : defaultState->getFragmentTextureInfos())
-	{
-		UniformLocation loc;
-		loc.shaderStage = ShaderStage::FRAGMENT;
-		loc.location[1] = it.first;
-		state->setTextureArray(loc, it.second.slot, it.second.textures);
-	}
-#else
 	for (auto&& it : defaultState->getVertexTextureInfos())
 	{
 		backend::UniformLocation loc;
@@ -329,7 +283,6 @@ void RenderMode::syncUniform(ProgramState* state)
 		CC_ASSERT(src);
 		src->syncTextures(dst);
 	}
-#endif
 }
 
 void RenderMode::setUniform(const std::string& name, const void* data, size_t size)

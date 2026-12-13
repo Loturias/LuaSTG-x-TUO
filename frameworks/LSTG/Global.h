@@ -22,7 +22,7 @@
 #include <unordered_set>
 #include <string>
 
-#include "cocos2d.h"
+#include "cocos.h"
 
 #if CC_TARGET_PLATFORM == CC_PLATFORM_WIN32
 // Keep order
@@ -33,7 +33,7 @@
 #endif
 
 // luajit
-#include "../../cocos2d-x/external/lua/luajit/include/lua.hpp"
+#include "lua.hpp"
 
 // macros
 

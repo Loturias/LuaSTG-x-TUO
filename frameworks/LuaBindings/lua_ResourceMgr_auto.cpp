@@ -10,7 +10,7 @@ int lua_lstg_ResourcePack_cacheAllFiles(lua_State* lua_S)
 int lua_lstg_ResourcePack_cacheAllFilesAsync(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.ResourcePack", "lstg.ResourcePack:cacheAllFilesAsync");
-	LUA_TRY_INVOKE(1, static_cast<void(lstg::ResourcePack::*)(const std::function<void ()>&)>(&lstg::ResourcePack::cacheAllFilesAsync));
+	LUA_TRY_INVOKE(1, &lstg::ResourcePack::cacheAllFilesAsync);
 	LUA_TRY_INVOKE(0, [](lstg::ResourcePack* obj){{return obj->cacheAllFilesAsync();}});
 	LUA_INVOKE_FOOTER("0,1");
 }
@@ -23,8 +23,8 @@ int lua_lstg_ResourcePack_cacheFile(lua_State* lua_S)
 int lua_lstg_ResourcePack_cacheFileAsync(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.ResourcePack", "lstg.ResourcePack:cacheFileAsync");
-	LUA_TRY_INVOKE(2, static_cast<void(lstg::ResourcePack::*)(const std::string&, const std::function<void ()>&)>(&lstg::ResourcePack::cacheFileAsync));
-	LUA_TRY_INVOKE(1, [](lstg::ResourcePack* obj, const std::string& arg0){{return obj->cacheFileAsync(arg0);}});
+	LUA_TRY_INVOKE(2, &lstg::ResourcePack::cacheFileAsync);
+	LUA_TRY_INVOKE(1, ([](lstg::ResourcePack* obj,const std::string& arg0){{return obj->cacheFileAsync(arg0);}}));
 	LUA_INVOKE_FOOTER("1,2");
 }
 int lua_lstg_ResourcePack_clearFileCache(lua_State* lua_S)
@@ -37,12 +37,6 @@ int lua_lstg_ResourcePack_getCRC32(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.ResourcePack", "lstg.ResourcePack:getCRC32");
 	LUA_TRY_INVOKE_R(1, &lstg::ResourcePack::getCRC32);
-	LUA_INVOKE_FOOTER("1");
-}
-int lua_lstg_ResourcePack_getCompressedSize(lua_State* lua_S)
-{
-	LUA_INVOKE_HEADER("lstg.ResourcePack", "lstg.ResourcePack:getCompressedSize");
-	LUA_TRY_INVOKE_R(1, &lstg::ResourcePack::getCompressedSize);
 	LUA_INVOKE_FOOTER("1");
 }
 int lua_lstg_ResourcePack_getFileCacheSize(lua_State* lua_S)
@@ -73,12 +67,6 @@ int lua_lstg_ResourcePack_getStringFromFile(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.ResourcePack", "lstg.ResourcePack:getStringFromFile");
 	LUA_TRY_INVOKE_R(1, &lstg::ResourcePack::getStringFromFile);
-	LUA_INVOKE_FOOTER("1");
-}
-int lua_lstg_ResourcePack_getUncompressedSize(lua_State* lua_S)
-{
-	LUA_INVOKE_HEADER("lstg.ResourcePack", "lstg.ResourcePack:getUncompressedSize");
-	LUA_TRY_INVOKE_R(1, &lstg::ResourcePack::getUncompressedSize);
 	LUA_INVOKE_FOOTER("1");
 }
 int lua_lstg_ResourcePack_isFileCached(lua_State* lua_S)
@@ -133,7 +121,7 @@ int luaReg_ResourceMgr_lstgResourcePack(lua_State* lua_S)
 {
 	LUA_ENTRY("lstg");
 	LUA_CLS_DEF_BASE(lstg::ResourcePack, "ResourcePack", "lstg.ResourcePack",
-		cocos2d::Ref, "cc.Ref",
+		cc::Ref, "cc.Ref",
 		nullptr, nullptr);
 	LUA_METHOD("cacheAllFiles", lua_lstg_ResourcePack_cacheAllFiles);
 	LUA_METHOD("cacheAllFilesAsync", lua_lstg_ResourcePack_cacheAllFilesAsync);
@@ -141,13 +129,11 @@ int luaReg_ResourceMgr_lstgResourcePack(lua_State* lua_S)
 	LUA_METHOD("cacheFileAsync", lua_lstg_ResourcePack_cacheFileAsync);
 	LUA_METHOD("clearFileCache", lua_lstg_ResourcePack_clearFileCache);
 	LUA_METHOD("getCRC32", lua_lstg_ResourcePack_getCRC32);
-	LUA_METHOD("getCompressedSize", lua_lstg_ResourcePack_getCompressedSize);
 	LUA_METHOD("getFileCacheSize", lua_lstg_ResourcePack_getFileCacheSize);
 	LUA_METHOD("getFileCount", lua_lstg_ResourcePack_getFileCount);
 	LUA_METHOD("getPath", lua_lstg_ResourcePack_getPath);
 	LUA_METHOD("getPriority", lua_lstg_ResourcePack_getPriority);
 	LUA_METHOD("getStringFromFile", lua_lstg_ResourcePack_getStringFromFile);
-	LUA_METHOD("getUncompressedSize", lua_lstg_ResourcePack_getUncompressedSize);
 	LUA_METHOD("isFileCached", lua_lstg_ResourcePack_isFileCached);
 	LUA_METHOD("isFileOrDirectoryExist", lua_lstg_ResourcePack_isFileOrDirectoryExist);
 	LUA_METHOD("listCachedFiles", lua_lstg_ResourcePack_listCachedFiles);
@@ -175,8 +161,8 @@ int lua_lstg_ResourceMgr_cacheLocalFile(lua_State* lua_S)
 int lua_lstg_ResourceMgr_cacheLocalFileAsync(lua_State* lua_S)
 {
 	LUA_INVOKE_HEADER("lstg.ResourceMgr", "lstg.ResourceMgr:cacheLocalFileAsync");
-	LUA_TRY_INVOKE(2, static_cast<void(lstg::ResourceMgr::*)(const std::string&, const std::function<void ()>&)>(&lstg::ResourceMgr::cacheLocalFileAsync));
-	LUA_TRY_INVOKE(1, [](lstg::ResourceMgr* obj, const std::string& arg0){{return obj->cacheLocalFileAsync(arg0);}});
+	LUA_TRY_INVOKE(2, &lstg::ResourceMgr::cacheLocalFileAsync);
+	LUA_TRY_INVOKE(1, ([](lstg::ResourceMgr* obj,const std::string& arg0){{return obj->cacheLocalFileAsync(arg0);}}));
 	LUA_INVOKE_FOOTER("1,2");
 }
 int lua_lstg_ResourceMgr_clear(lua_State* lua_S)

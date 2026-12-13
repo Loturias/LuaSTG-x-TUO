@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include "ComponentData.h"
-#include "cocos2d.h"
+#include "cocos.h"
 #include "Resource/ResFont.h"
 
 namespace lstg
@@ -10,7 +10,7 @@ namespace lstg
 		bool init(ResFont* res);
 	public:
 		~ComponentDataLabel();
-		static ComponentDataLabel* create(ResFont* res);
-		cocos2d::Label* label;
+		static cc::IntrusivePtr<ComponentDataLabel> create(ResFont* res);
+		cc::Label* label = nullptr;
 	};
 }

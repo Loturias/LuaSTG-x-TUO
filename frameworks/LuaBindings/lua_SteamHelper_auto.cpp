@@ -20,49 +20,48 @@ int lua_lstg_SteamHelper_unlockAchievement(lua_State* lua_S)
 {
     LUA_INVOKE_HEADER("lstg.SteamHelper", "lstg.SteamHelper:unlockAchievement");
     LUA_TRY_INVOKE(1, &lstg::SteamAchievementHelper::unlockAchievement);
-    LUA_INVOKE_FOOTER("0");
+    LUA_INVOKE_FOOTER("1");
 }
 
 int lua_lstg_SteamHelper_resetAchievement(lua_State* lua_S)
 {
     LUA_INVOKE_HEADER("lstg.SteamHelper", "lstg.SteamHelper:resetAchievement");
     LUA_TRY_INVOKE(1, &lstg::SteamAchievementHelper::resetAchievement);
-    LUA_INVOKE_FOOTER("0");
+    LUA_INVOKE_FOOTER("1");
 }
 
 int lua_lstg_SteamHelper_getAchievementStatus(lua_State* lua_S)
 {
-    LUA_INVOKE_HEADER("lstg.SteamHelper", "lstg.SteamHelper:resetAchievement");
-    LUA_TRY_INVOKE_R(1, &lstg::SteamAchievementHelper::getAchievementStatus)
-    LUA_INVOKE_FOOTER("0");
+    LUA_INVOKE_HEADER("lstg.SteamHelper", "lstg.SteamHelper:getAchievementStatus");
+    LUA_TRY_INVOKE_R(1, &lstg::SteamAchievementHelper::getAchievementStatus);
+    LUA_INVOKE_FOOTER("1");
 }
 
 int lua_lstg_SteamHelper_GetSteamLanguage(lua_State* lua_S)
 {
 	LUA_SINVOKE_HEADER("lstg.SteamHelper", "lstg.SteamHelper:getSteamLanguage");
-	LUA_TRY_INVOKE_R(0, &lstg::SteamConfigHelper::getSteamLanguage);
+	LUA_TRY_INVOKE_R(0, +[]() { return lstg::SteamConfigHelper::getInstance()->getSteamLanguage(); });
 	LUA_SINVOKE_FOOTER("0");
 }
 
 int lua_lstg_SteamHelper_getSteamID(lua_State* lua_S)
 {
 	LUA_SINVOKE_HEADER("lstg.SteamHelper", "lstg.SteamHelper:getSteamID");
-	LUA_TRY_INVOKE_R(0, &lstg::SteamConfigHelper::getSteamID);
+	LUA_TRY_INVOKE_R(0, +[]() { return lstg::SteamConfigHelper::getInstance()->getSteamID(); });
 	LUA_SINVOKE_FOOTER("0");
 }
 
 int lua_lstg_SteamHelper_getUserName(lua_State* lua_S)
 {
 	LUA_SINVOKE_HEADER("lstg.SteamHelper", "lstg.SteamHelper:getUserName");
-	LUA_TRY_INVOKE_R(0, &lstg::SteamConfigHelper::getUserName);
+	LUA_TRY_INVOKE_R(0, +[]() { return lstg::SteamConfigHelper::getInstance()->getUserName(); });
 	LUA_SINVOKE_FOOTER("0");
 }
 
 int luaReg_SteamHelper_lstgSteamHelper(lua_State* lua_S)
 {
     LUA_ENTRY("lstg");
-    LUA_CLS_DEF_BASE(lstg::SteamAchievementHelper, "SteamHelper", "lstg.SteamHelper",
-        cocos2d::Ref, "cc.Ref",
+    LUA_CLS_DEF(lstg::SteamAchievementHelper, "SteamHelper", "lstg.SteamHelper",
         nullptr, nullptr);
     LUA_METHOD("getInstance", lua_lstg_SteamHelper_getInstance);
 	LUA_METHOD("getSteamAchievementList", lua_lstg_SteamHelper_getSteamAchievementList);
